@@ -43,7 +43,7 @@ public class SearchAlgorithm {
 
         return new RowFilter<DefaultTableModel, Integer>() {
             @Override
-            public boolean include(Entry<? extends DefaultTableModel, ? extends Integer> entry) {
+            public boolean include(RowFilter.Entry<? extends DefaultTableModel, ? extends Integer> entry) {
                 return matches.contains(entry.getIdentifier());
             }
         };
