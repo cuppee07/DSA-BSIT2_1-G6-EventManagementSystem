@@ -2,14 +2,18 @@ package GUI;
 
 //hi
 
+import service.EventManager;
+
 import javax.swing.*;
 import javax.swing.border.*;
 import javax.swing.table.*;
 import java.awt.*;
+import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.ExecutionException;
 import java.util.function.Consumer;
 
 public class CheckInGUI extends JFrame {
@@ -28,6 +32,8 @@ public class CheckInGUI extends JFrame {
     private static final Color HINT = new Color(0x9AA0BC);
     private static final Color RED = new Color(0xE0314B);
     private static final Color GREEN = new Color(0x1E8E3E);
+
+    private static final DateTimeFormatter CHECK_IN_TIME = DateTimeFormatter.ofPattern("hh:mm a");
 
     private static final Font NORMAL = new Font("Segoe UI", Font.PLAIN, 14);
     private static final Font BOLD = new Font("Segoe UI", Font.BOLD, 14);
@@ -164,23 +170,59 @@ public class CheckInGUI extends JFrame {
     }
 
     private void checkInAttendee() {
-        if (currentAttendee == null) {
+        Attendee attendee = currentAttendee;
+        if (attendee == null) {
             JOptionPane.showMessageDialog(this,
                     "Search for an attendee first.", "Check-in", JOptionPane.WARNING_MESSAGE);
             return;
         }
-        if (!store.checkIn(currentAttendee)) {
+        if (attendee.isCheckedIn()) {
             JOptionPane.showMessageDialog(this,
-                    currentAttendee.getName() + " is already checked in.",
+                    attendee.getName() + " is already checked in.",
                     "Check-in", JOptionPane.INFORMATION_MESSAGE);
             return;
         }
 
-        refreshCheckedInTable();
-        showAttendee(currentAttendee); // updates status to green "Checked In"
-        JOptionPane.showMessageDialog(this,
-                currentAttendee.getName() + " checked in at " + currentAttendee.getCheckInTime() + ".",
-                "Check-in Successful", JOptionPane.INFORMATION_MESSAGE);
+        checkInBtn.setEnabled(false);
+        new SwingWorker<LocalDateTime, Void>() {
+            @Override
+            protected LocalDateTime doInBackground() throws Exception {
+                return new EventManager().saveCheckIn(
+                        attendee.getId(), attendee.getName(), attendee.getEvent());
+            }
+
+            @Override
+            protected void done() {
+                try {
+                    store.recordCheckIn(attendee, get().format(CHECK_IN_TIME));
+                    if (isDisplayable()) {
+                        refreshCheckedInTable();
+                        if (currentAttendee == attendee) {
+                            showAttendee(attendee);
+                        }
+                        JOptionPane.showMessageDialog(CheckInGUI.this,
+                                attendee.getName() + " checked in at " + attendee.getCheckInTime() + ".",
+                                "Check-in Successful", JOptionPane.INFORMATION_MESSAGE);
+                    }
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    showCheckInError();
+                } catch (ExecutionException e) {
+                    e.getCause().printStackTrace();
+                    showCheckInError();
+                } finally {
+                    checkInBtn.setEnabled(true);
+                }
+            }
+        }.execute();
+    }
+
+    private void showCheckInError() {
+        if (isDisplayable()) {
+            JOptionPane.showMessageDialog(this,
+                    "Could not confirm the check-in in MySQL. Check NetBeans Output and try again.",
+                    "Database Error", JOptionPane.ERROR_MESSAGE);
+        }
     }
 
     /** Fills the "Attendee Information" card. */
@@ -534,9 +576,15 @@ public class CheckInGUI extends JFrame {
             if (a.isCheckedIn()) {
                 return false;
             }
-            a.setCheckInTime(LocalTime.now().format(DateTimeFormatter.ofPattern("hh:mm a")));
-            checkedIn.add(a);
+            recordCheckIn(a, LocalTime.now().format(CHECK_IN_TIME));
             return true;
+        }
+
+        private void recordCheckIn(Attendee a, String time) {
+            if (!a.isCheckedIn()) {
+                checkedIn.add(a);
+            }
+            a.setCheckInTime(time);
         }
 
         public List<Attendee> getAll() {
