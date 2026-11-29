@@ -18,6 +18,7 @@ CREATE TABLE IF NOT EXISTS attendees (
 
 CREATE TABLE IF NOT EXISTS registrations (
     registration_id VARCHAR(50) PRIMARY KEY,
+    attendee_id VARCHAR(50),
     attendee_name VARCHAR(100) NOT NULL,
     event_name VARCHAR(100) NOT NULL,
     status VARCHAR(30) NOT NULL DEFAULT 'Checked-In',
@@ -29,7 +30,7 @@ CREATE TABLE IF NOT EXISTS events (
     event_name VARCHAR(100) NOT NULL,
     event_date VARCHAR(20) NOT NULL,
     category VARCHAR(50) NOT NULL,
-    attendees INT NOT NULL DEFAULT 0
+    attendees INT NOT NULL DEFAULT 5
 );
 
 INSERT IGNORE INTO users (id, email, username, password, role)
@@ -42,3 +43,5 @@ VALUES (
 );
 
 ALTER TABLE users AUTO_INCREMENT = 2;
+ALTER TABLE event_db.registrations
+    ADD COLUMN attendee_id VARCHAR(50) AFTER registration_id;
