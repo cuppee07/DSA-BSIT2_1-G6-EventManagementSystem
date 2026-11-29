@@ -3,6 +3,7 @@ package GUI;
 //ali
 
 import service.AttendeeManager;
+import service.EventManager;
 
 import javax.swing.*;
 import javax.swing.border.*;
@@ -61,6 +62,8 @@ public class ReportsGUI extends JFrame {
     private JComboBox<String> attendanceEventCombo = new JComboBox<>();
 
     private final List<EventInfo> events = new ArrayList<>();
+    private final Map<String, String> manuallyAddedEvents = new LinkedHashMap<>();
+    private SwingWorker<List<String[]>, Void> eventLoad;
     private boolean selectingEvent; // stops the two dropdowns from triggering each other
 
     private JLabel attendeeHeader; // title of the Attendee List card
@@ -68,6 +71,7 @@ public class ReportsGUI extends JFrame {
     private final Map<String, List<Object[]>> attendeesByEvent = new LinkedHashMap<>();
     private final Map<String, List<Object[]>> registeredByEvent = new LinkedHashMap<>();
     private SwingWorker<List<String[]>, Void> attendeeLoad;
+    private final JLabel eventLoadStatus = new JLabel();
     private final JLabel loadStatus = new JLabel();
 
     private JPanel reportCards;  // switches between the two report views
@@ -95,11 +99,11 @@ public class ReportsGUI extends JFrame {
         setContentPane(mainPanel);
 
         backBtn.addActionListener(e -> goBack());
-        generateBtn.addActionListener(e -> reloadAttendees());
+        generateBtn.addActionListener(e -> reloadReports());
         addWindowListener(new WindowAdapter() {
             @Override
             public void windowActivated(WindowEvent e) {
-                reloadAttendees();
+                reloadReports();
             }
         });
 
@@ -139,6 +143,10 @@ public class ReportsGUI extends JFrame {
         content.add(Box.createVerticalStrut(30));
         content.add(generateBtn);
         content.add(Box.createVerticalStrut(10));
+        eventLoadStatus.setFont(NORMAL);
+        eventLoadStatus.setForeground(TEXT);
+        eventLoadStatus.setAlignmentX(Component.LEFT_ALIGNMENT);
+        content.add(eventLoadStatus);
         loadStatus.setFont(NORMAL);
         loadStatus.setForeground(TEXT);
         loadStatus.setAlignmentX(Component.LEFT_ALIGNMENT);
@@ -175,8 +183,6 @@ public class ReportsGUI extends JFrame {
     }
 
     private JPanel createRightSide() {
-        loadEvents();
-
         reportCards = new JPanel(new CardLayout());
         reportCards.setBackground(Color.WHITE);
         reportCards.add(createAttendanceView(), ATTENDANCE_VIEW);
@@ -198,7 +204,7 @@ public class ReportsGUI extends JFrame {
         };
         attendanceEventCombo.addActionListener(onPick);
         eventCombo.addActionListener(onPick);
-        selectEvent(0); // first event by default
+        selectEvent(-1);
 
         return card;
     }
@@ -281,18 +287,84 @@ public class ReportsGUI extends JFrame {
         panel.add(valueLabel, gbc);
     }
 
-    /** The events in the dropdown. They start with no participants. */
-    private void loadEvents() {
-        events.add(new EventInfo("EVT001", "Tech Summit"));
-        events.add(new EventInfo("EVT002", "Art Workshop"));
-        events.add(new EventInfo("EVT003", "Business Forum"));
+    private void reloadReports() {
+        reloadEvents();
+        reloadAttendees();
+    }
 
-        for (EventInfo ev : events) {
-            attendeesByEvent.put(ev.id, new ArrayList<>());
-            String label = ev.name + " (" + ev.id + ")";
-            eventCombo.addItem(label);
-            attendanceEventCombo.addItem(label);
+    private void reloadEvents() {
+        if (eventLoad != null) {
+            return;
         }
+        eventLoadStatus.setText("Loading events...");
+        eventLoad = new SwingWorker<List<String[]>, Void>() {
+            @Override
+            protected List<String[]> doInBackground() {
+                List<String[]> rows = new ArrayList<>();
+                for (String[] event : new EventManager().getAllEvents()) {
+                    rows.add(event);
+                }
+                return rows;
+            }
+
+            @Override
+            protected void done() {
+                try {
+                    Map<String, String> namesById = new LinkedHashMap<>();
+                    for (String[] row : get()) {
+                        namesById.put(row[0], row[1]);
+                    }
+                    manuallyAddedEvents.forEach(namesById::putIfAbsent);
+                    updateEventChoices(namesById);
+                    eventLoadStatus.setText(events.isEmpty() ? "No events found." : "");
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    eventLoadStatus.setText("Could not load events.");
+                } catch (ExecutionException e) {
+                    eventLoadStatus.setText("Could not load events.");
+                } finally {
+                    eventLoad = null;
+                }
+            }
+        };
+        eventLoad.execute();
+    }
+
+    private void updateEventChoices(Map<String, String> namesById) {
+        int selectedIndex = attendanceEventCombo.getSelectedIndex();
+        String selectedId = selectedIndex >= 0 ? events.get(selectedIndex).id : null;
+        Map<String, EventInfo> previousEvents = new LinkedHashMap<>();
+        for (EventInfo event : events) {
+            previousEvents.put(event.id, event);
+        }
+
+        events.clear();
+        attendeesByEvent.keySet().retainAll(namesById.keySet());
+        DefaultComboBoxModel<String> summaryModel = new DefaultComboBoxModel<>();
+        DefaultComboBoxModel<String> attendanceModel = new DefaultComboBoxModel<>();
+        int nextIndex = 0;
+        for (Map.Entry<String, String> entry : namesById.entrySet()) {
+            String id = entry.getKey();
+            EventInfo event = new EventInfo(id, entry.getValue());
+            EventInfo previous = previousEvents.get(id);
+            if (previous != null) {
+                event.waiting = previous.waiting;
+            }
+            if (id.equals(selectedId)) {
+                nextIndex = events.size();
+            }
+            events.add(event);
+            attendeesByEvent.computeIfAbsent(id, key -> new ArrayList<>());
+            String label = event.name + " (" + id + ")";
+            summaryModel.addElement(label);
+            attendanceModel.addElement(label);
+        }
+
+        selectingEvent = true;
+        eventCombo.setModel(summaryModel);
+        attendanceEventCombo.setModel(attendanceModel);
+        selectingEvent = false;
+        selectEvent(events.isEmpty() ? -1 : nextIndex);
     }
 
     private void reloadAttendees() {
@@ -351,17 +423,13 @@ public class ReportsGUI extends JFrame {
 
     /** Adds a new event to both dropdowns. */
     public void addEvent(String id, String name) {
-        events.add(new EventInfo(id, name));
-        attendeesByEvent.put(id, new ArrayList<>());
-
-        String label = name + " (" + id + ")";
-        selectingEvent = true;
-        eventCombo.addItem(label);
-        attendanceEventCombo.addItem(label);
-        selectingEvent = false;
-
-        if (events.size() == 1) {
-            selectEvent(0);
+        Map<String, String> namesById = new LinkedHashMap<>();
+        for (EventInfo event : events) {
+            namesById.put(event.id, event.name);
+        }
+        if (namesById.putIfAbsent(id, name) == null) {
+            manuallyAddedEvents.put(id, name);
+            updateEventChoices(namesById);
         }
     }
 
@@ -392,6 +460,12 @@ public class ReportsGUI extends JFrame {
     /** Shows the chosen event everywhere: attendee list, event details and summary totals. */
     private void selectEvent(int index) {
         if (index < 0 || index >= events.size()) {
+            tableModel.setRowCount(0);
+            attendeeHeader.setText("Attendee List");
+            totalRegisteredValue.setText("-");
+            totalCheckedInValue.setText("-");
+            attendanceRateValue.setText("-");
+            waitingListValue.setText("-");
             return;
         }
         EventInfo ev = events.get(index);
