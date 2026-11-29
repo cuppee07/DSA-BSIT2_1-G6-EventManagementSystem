@@ -161,7 +161,8 @@ public class CheckInGUI extends JFrame {
         // if already checked in, highlight them in the right-side table
         if (chosen.isCheckedIn()) {
             for (int row = 0; row < tableModel.getRowCount(); row++) {
-                if (chosen.getId().equals(tableModel.getValueAt(row, 0))) {
+                if (chosen.getId().equals(tableModel.getValueAt(row, 0))
+                        && chosen.getEvent().equals(tableModel.getValueAt(row, 3))) {
                     table.setRowSelectionInterval(row, row);
                     break;
                 }
@@ -263,7 +264,7 @@ public class CheckInGUI extends JFrame {
     private void refreshCheckedInTable() {
         tableModel.setRowCount(0);
         for (Attendee a : store.getCheckedIn()) {
-            tableModel.addRow(new Object[]{a.getId(), a.getName(), a.getCheckInTime()});
+            tableModel.addRow(new Object[]{a.getId(), a.getName(), a.getCheckInTime(), a.getEvent()});
         }
     }
 
@@ -390,7 +391,7 @@ public class CheckInGUI extends JFrame {
     }
 
     private JPanel createRightSide() {
-        tableModel = new DefaultTableModel(new String[]{"ID", "Name", "Time"}, 0) {
+        tableModel = new DefaultTableModel(new String[]{"ID", "Name", "Time", "Event"}, 0) {
             @Override
             public boolean isCellEditable(int row, int column) {
                 return false;
@@ -407,8 +408,9 @@ public class CheckInGUI extends JFrame {
         table.setFillsViewportHeight(true);
         table.setIntercellSpacing(new Dimension(0, 1));
         table.getColumnModel().getColumn(0).setPreferredWidth(80);
-        table.getColumnModel().getColumn(1).setPreferredWidth(200);
-        table.getColumnModel().getColumn(2).setPreferredWidth(110);
+        table.getColumnModel().getColumn(1).setPreferredWidth(160);
+        table.getColumnModel().getColumn(2).setPreferredWidth(100);
+        table.getColumnModel().getColumn(3).setPreferredWidth(195);
 
         DefaultTableCellRenderer cellRenderer = new DefaultTableCellRenderer();
         cellRenderer.setBorder(new EmptyBorder(0, 12, 0, 0));
