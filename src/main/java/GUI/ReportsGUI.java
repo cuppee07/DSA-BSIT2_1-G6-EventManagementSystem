@@ -64,7 +64,8 @@ public class ReportsGUI extends JFrame {
 
     // event dropdown of the Attendance Report (Event Summary has its own: eventCombo)
     private JComboBox<String> attendanceEventCombo = new JComboBox<>();
-
+    
+    private final dsa.WaitingList waitingList = dsa.WaitingList.getInstance();
     private final List<EventInfo> events = new ArrayList<>();
     private final Map<String, EventInfo> manuallyAddedEvents = new LinkedHashMap<>();
     private SwingWorker<List<String[]>, Void> eventLoad;
@@ -559,7 +560,11 @@ public class ReportsGUI extends JFrame {
         totalRegisteredValue.setText(String.valueOf(registered));
         totalCheckedInValue.setText(checkInsLoaded ? String.valueOf(checkedIn) : STATUS_UNAVAILABLE);
         attendanceRateValue.setText(checkInsLoaded ? rate : STATUS_UNAVAILABLE);
-        waitingListValue.setText(String.valueOf(ev.waiting));
+        int waitingCount = Registration.getWaitingListCountForEvent(ev.id);
+        if (waitingCount == 0 && ev.waiting > 0) {
+            waitingCount = ev.waiting;
+        }
+        waitingListValue.setText(String.valueOf(waitingCount));
     }
 
     private void mergeSessionAttendees(EventInfo event, Map<String, Object[]> rows) {

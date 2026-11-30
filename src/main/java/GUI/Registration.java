@@ -659,6 +659,24 @@ private void refreshWaitingListTable() {
     }
 }
 
+public static int getWaitingListCountForEvent(String eventIdOrLabel) {
+        if (eventIdOrLabel == null) {
+            return 0;
+        }
+        WaitingList direct = waitingLists.get(eventIdOrLabel);
+        if (direct != null) {
+            return direct.size();
+        }
+        for (Map.Entry<String, WaitingList> entry : waitingLists.entrySet()) {
+            String key = entry.getKey();
+            if (key.equalsIgnoreCase(eventIdOrLabel)
+                    || key.toUpperCase().contains("(" + eventIdOrLabel.trim().toUpperCase() + ")")) {
+                return entry.getValue().size();
+            }
+        }
+        return 0;
+    }
+
 // Load all events from the Events database table
 private void loadEventsIntoComboBox() {
 
