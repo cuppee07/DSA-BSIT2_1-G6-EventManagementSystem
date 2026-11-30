@@ -173,7 +173,7 @@ public class Login extends JFrame implements ActionListener {
                         dispose();
 
                         if("Admin".equalsIgnoreCase(role)) {
-                            new Dashboard().setVisible(true); 
+                            new Dashboard(username).setVisible(true); 
                         } 
                         else if("Attendee".equalsIgnoreCase(role)) {
                             new Registration("ATTENDEE").setVisible(true);
