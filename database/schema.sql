@@ -33,6 +33,15 @@ CREATE TABLE IF NOT EXISTS events (
     attendees INT NOT NULL DEFAULT 5
 );
 
+CREATE TABLE IF NOT EXISTS waiting_list (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    event_label VARCHAR(150) NOT NULL,
+    priority INT NOT NULL,
+    attendee_id VARCHAR(50) NOT NULL,
+    name VARCHAR(100) NOT NULL,
+    email VARCHAR(120) NOT NULL
+);
+
 INSERT IGNORE INTO users (id, email, username, password, role)
 VALUES (
     1,
