@@ -26,7 +26,8 @@ import service.EventManager;
  * @author Rowena
  */
 public class Registration extends JFrame implements ActionListener{   
-    private Map<String, WaitingList> waitingLists = new HashMap<>();    private JComboBox<String> eventBox, eventBox1;
+    private static final Map<String, WaitingList> waitingLists = new HashMap<>();   
+    private JComboBox<String> eventBox, eventBox1;
     private JTable table;
     private JTextField  idField, nameField, emailField;
     private DefaultTableModel tableModel;
@@ -256,12 +257,21 @@ add(panel3);
 
     processButton = new JButton ("Process Next");     
     processButton.setBounds(742, 280, 180, 30);
-    add(processButton); 
-
+    
+    
     boolean isAttendee = "ATTENDEE".equalsIgnoreCase(this.role);
-          backButton = new JButton(isAttendee ? "Back to Login" : "Back");
-          backButton.setBounds(20, 280, 150, 30);
-          add(backButton);
+
+if (isAttendee) {
+    processButton.setVisible(false);
+}
+
+add(processButton);
+
+backButton = new JButton(isAttendee ? "Back to Login" : "Back");
+backButton.setBounds(20, 280, 150, 30);
+add(backButton);
+          
+          
 
 
 header4.add(title4);
@@ -708,4 +718,3 @@ if (e.getSource() == backButton) {
         }
     }
 }
-
