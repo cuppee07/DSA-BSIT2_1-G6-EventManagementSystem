@@ -66,12 +66,6 @@ public class CheckInGUI extends JFrame {
     public CheckInGUI() {
         super("Event Management System");
 
-        try {
-            UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName());
-        } catch (Exception e) {
-            System.out.println("Could not load system look and feel");
-        }
-
         setDefaultCloseOperation(EXIT_ON_CLOSE);
         setSize(1000, 650);
         setLocationRelativeTo(null);
