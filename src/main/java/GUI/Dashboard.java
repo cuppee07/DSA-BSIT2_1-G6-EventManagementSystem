@@ -37,6 +37,8 @@ package GUI;
         private JButton cardRegistration;
         private JButton cardCheckIn;
         private JButton cardReports;
+        
+        private static String loggedInUser = "Admin";
 
         Color NAVY = new Color(41, 54, 80);
         Color LAVENDER = new Color(128, 100, 162);
@@ -45,8 +47,16 @@ package GUI;
         Color TEXT = new Color(41, 49, 61);
         Color GRAY = new Color(107, 111, 120);
         Color BORDER = new Color(212, 201, 226);
-
-        Dashboard() {
+        
+        Dashboard(){
+            this(loggedInUser);
+        }
+        
+        Dashboard(String username) {
+            if (username != null && !username.trim().isEmpty()) {
+            loggedInUser = username.trim();
+            }
+        
             setTitle("EventEase");
             setSize(1000, 600);
             setLocationRelativeTo(null);
@@ -133,7 +143,7 @@ package GUI;
             JPanel contentPanel = new JPanel(new BorderLayout());
             contentPanel.setBackground(Color.WHITE);
             
-            lblWelcome = new JLabel("Welcome!");
+            lblWelcome = new JLabel("Welcome, " + loggedInUser + "!");
             lblWelcome.setFont(new Font("Arial", Font.BOLD, 24));
             lblWelcome.setForeground(NAVY);
 
