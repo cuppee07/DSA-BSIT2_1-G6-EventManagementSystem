@@ -11,6 +11,12 @@ import java.util.List;
 import java.util.PriorityQueue;
 
 public class WaitingList {
+    
+    private static final WaitingList INSTANCE = new WaitingList();
+    
+    public static WaitingList getInstance() {
+        return INSTANCE;
+    }
 
     private PriorityQueue<Attendee> queue;
     private int nextPriority = 1;

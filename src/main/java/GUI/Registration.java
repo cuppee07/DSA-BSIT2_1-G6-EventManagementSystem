@@ -17,26 +17,33 @@ import javax.swing.*;
 import javax.swing.table.DefaultTableModel;
 import GUI.CheckInGUI.AttendeeStore;
 import service.AttendeeManager;
-
+import GUI.CheckInGUI.Attendee;
+import service.EventManager;
+import service.RegistrationService;
+import service.RegistrationService.WaitingListEntry;
 
 /** 
  *
  * @author Rowena
  */
 public class Registration extends JFrame implements ActionListener{   
-    private Map<String, WaitingList> waitingLists = new HashMap<>();    private JComboBox<String> eventBox, eventBox1;
+    private static final Map<String, WaitingList> waitingLists = new HashMap<>();   
+    private JComboBox<String> eventBox, eventBox1;
     private JTable table;
     private JTextField  idField, nameField, emailField;
     private DefaultTableModel tableModel;
     private JPanel panel, panel2, panel3, panel4;
     private JButton registerButton, clearButton, processButton, backButton;
     private JLabel resultMessage, resultEvent, resultAttendeeID, resultName, capacityEventLabel, capacityRegisteredLabel, capacityAvailableLabel;
-    private java.util.Map<String, Integer> registeredCounts =
-        new java.util.HashMap<>();
+    private static final Map<String, Integer> registeredCounts =
+        new HashMap<>();
     private final int EVENT_CAPACITY = 5;
     private final String role;
     // Used to check if the attendee exists in the Attendee List
-private AttendeeManager attendeeManager = new AttendeeManager();
+    private AttendeeManager attendeeManager = new AttendeeManager();
+    // Connect to the Events database
+    private EventManager eventManager = new EventManager();
+    private final RegistrationService registrationService = new RegistrationService();
 
     Color blue = new Color(49, 70, 130);
     Color lightBlue = new Color(220, 235, 250);
@@ -86,10 +93,10 @@ Registration() {
     event.setBounds(30, 50, 100, 30);
 
 
-    eventBox = new JComboBox();
-    eventBox.addItem("Tech Summit (EVT001)");
-    eventBox.addItem("Art Workshop (EVT002)");
-    eventBox.addItem("Business Forum (EVT003)");
+    // Load events directly from the database
+eventBox = new JComboBox<>();
+
+loadEventsIntoComboBox();
 
     eventBox.setBounds(120, 50, 290, 30);
 
@@ -206,8 +213,10 @@ panel3.add(header3);
 for (int i = 0; i < eventBox.getItemCount(); i++) {
     String eventName = eventBox.getItemAt(i);
 
-    registeredCounts.put(eventName, 0);
-    waitingLists.put(eventName, new WaitingList());
+    // ADDED: Only initialize if this event has no saved count
+    registeredCounts.putIfAbsent(eventName, 0);
+
+    waitingLists.putIfAbsent(eventName, new WaitingList());
 }
     eventBox.addActionListener(e -> {
     String selectedEvent = (String) eventBox.getSelectedItem();
@@ -250,12 +259,21 @@ add(panel3);
 
     processButton = new JButton ("Process Next");     
     processButton.setBounds(742, 280, 180, 30);
-    add(processButton); 
-
+    
+    
     boolean isAttendee = "ATTENDEE".equalsIgnoreCase(this.role);
-          backButton = new JButton(isAttendee ? "Back to Login" : "Back");
-          backButton.setBounds(20, 280, 150, 30);
-          add(backButton);
+
+if (isAttendee) {
+    processButton.setVisible(false);
+}
+
+add(processButton);
+
+backButton = new JButton(isAttendee ? "Back to Login" : "Back");
+backButton.setBounds(20, 280, 150, 30);
+add(backButton);
+          
+          
 
 
 header4.add(title4);
@@ -351,69 +369,63 @@ add(panel4);
 
 processButton.addActionListener(e -> {
 
-    String selectedEvent = (String) eventBox.getSelectedItem();
+            String selectedEvent = (String) eventBox.getSelectedItem();
 
-    if (selectedEvent == null) {
-        return;
-    }
+            if (selectedEvent == null) {
+                return;
+            }
 
-    WaitingList selectedWaitingList = waitingLists.get(selectedEvent);
+            int count = registeredCounts.getOrDefault(selectedEvent, 0);
+            int availableSlots = EVENT_CAPACITY - count;
 
-    if (selectedWaitingList == null || selectedWaitingList.isEmpty()) {
-        JOptionPane.showMessageDialog(
-            this,
-            "There are no attendees waiting for this event!",
-            "Waiting List",
-            JOptionPane.INFORMATION_MESSAGE
-        );
-        return;
-    }
+            if (availableSlots <= 0) {
+                JOptionPane.showMessageDialog(
+                    this,
+                    "The event is full! No available slots.",
+                    "Event Full",
+                    JOptionPane.WARNING_MESSAGE
+                );
+                return;
+            }
 
-int count = registeredCounts.getOrDefault(selectedEvent, 0);
-    int availableSlots = EVENT_CAPACITY - count;
+            WaitingListEntry nextAttendee =
+                registrationService.pollNextWaitingAttendee(selectedEvent);
 
-    if (availableSlots <= 0) {
-        JOptionPane.showMessageDialog(
-            this,
-            "The event is full! No available slots.",
-            "Event Full",
-            JOptionPane.WARNING_MESSAGE
-        );
-        return;
-    }
+            if (nextAttendee == null) {
+                JOptionPane.showMessageDialog(
+                    this,
+                    "There are no attendees waiting for this event!",
+                    "Waiting List",
+                    JOptionPane.INFORMATION_MESSAGE
+                );
+                return;
+            }
 
-    WaitingList.Attendee nextAttendee =
-        selectedWaitingList.removeNextAttendee();
+            registeredCounts.put(selectedEvent, count + 1);
 
-    if (nextAttendee == null) {
-        return;
-    }
+            AttendeeStore.getInstance().register(
+                nextAttendee.getAttendeeId(),
+                nextAttendee.getName(),
+                nextAttendee.getEmail(),
+                selectedEvent
+            );
 
-    registeredCounts.put(selectedEvent, count + 1);
+            resultMessage.setText("Attendee processed successfully!");
+            resultEvent.setText("Event: " + selectedEvent);
+            resultAttendeeID.setText(
+                "Attendee ID: " + nextAttendee.getAttendeeId()
+            );
+            resultName.setText("Name: " + nextAttendee.getName());
 
-    AttendeeStore.getInstance().register(
-    nextAttendee.getId(),
-    nextAttendee.getName(),
-    nextAttendee.getEmail(),
-    selectedEvent
-    );
-    
-    resultMessage.setText("Attendee processed successfully!");
-    resultEvent.setText("Event: " + selectedEvent);
-    resultAttendeeID.setText(
-        "Attendee ID: " + nextAttendee.getId()
-    );
-    resultName.setText("Name: " + nextAttendee.getName());
+            refreshWaitingListTable();
 
-    refreshWaitingListTable();
-
-    capacityEventLabel.setText("Event: " + selectedEvent);
-    capacityRegisteredLabel.setText(
-        "Registered Attendees: " + (count + 1)
-    );
-    capacityAvailableLabel.setText(
-        "Available Slots: " + (EVENT_CAPACITY - count - 1)
-    );
+            capacityEventLabel.setText("Event: " + selectedEvent);
+            capacityRegisteredLabel.setText(
+                "Registered Attendees: " + (count + 1)
+            );
+            capacityAvailableLabel.setText(
+                "Available Slots: " + (EVENT_CAPACITY - count - 1)
+            );
 
     JOptionPane.showMessageDialog(
         this,
@@ -480,33 +492,32 @@ registerButton.addActionListener(e -> {
 
     // NEW: IF ATTENDEE IS NOT FOUND, ADD TO WAITING LIST
 
-    if (!attendeeExists) {
+if (!attendeeExists) {
 
-        WaitingList selectedWaitingList = waitingLists.get(selectedEvent);
+                registrationService.addToWaitingList(
+                    selectedEvent,
+                    attendeeId,
+                    attendeeName,
+                    attendeeEmail
+                );
 
-        selectedWaitingList.addAttendee(
-            attendeeId,
-            attendeeName,
-            attendeeEmail
-        );
+                refreshWaitingListTable();
 
-        refreshWaitingListTable();
+                JOptionPane.showMessageDialog(
+                    this,
+                    "Attendee not found in the Attendee List!\n"
+                    + "Added to the waiting list.",
+                    "Waiting List",
+                    JOptionPane.INFORMATION_MESSAGE
+                );
 
-        JOptionPane.showMessageDialog(
-            this,
-            "Attendee not found in the Attendee List!\n"
-            + "Added to the waiting list.",
-            "Waiting List",
-            JOptionPane.INFORMATION_MESSAGE
-        );
+                idField.setText("");
+                nameField.setText("");
+                emailField.setText("");
+                eventBox.setSelectedIndex(0);
 
-        idField.setText("");
-        nameField.setText("");
-        emailField.setText("");
-        eventBox.setSelectedIndex(0);
-
-        return;
-    }
+                return;
+            }
 
     // NEW: IF ATTENDEE DETAILS DO NOT MATCH
 
@@ -521,6 +532,44 @@ registerButton.addActionListener(e -> {
 
         return;
     }
+    
+    
+    // ADDED: Prevent duplicate attendee names and IDs
+boolean duplicateID = false;
+boolean duplicateName = false;
+
+for (Attendee existing : AttendeeStore.getInstance().getAll()) {
+
+    if (existing.getId().trim().equalsIgnoreCase(attendeeId)) {
+        duplicateID = true;
+    }
+
+    if (existing.getName().trim().equalsIgnoreCase(attendeeName)) {
+        duplicateName = true;
+    }
+}
+
+if (duplicateID || duplicateName) {
+
+    String message = "";
+
+    if (duplicateID) {
+        message += "This Attendee ID is already registered!\n";
+    }
+
+    if (duplicateName) {
+        message += "This name is already registered!";
+    }
+
+    JOptionPane.showMessageDialog(
+        this,
+        message,
+        "Duplicate Information",
+        JOptionPane.WARNING_MESSAGE
+    );
+
+    return;
+}
     
 
             int count = registeredCounts.getOrDefault(selectedEvent, 0);
@@ -543,25 +592,24 @@ registerButton.addActionListener(e -> {
                     JOptionPane.INFORMATION_MESSAGE
                 );
 
-            } else {
+            } else{
 
-    WaitingList selectedWaitingList = waitingLists.get(selectedEvent);
+                registrationService.addToWaitingList(
+                    selectedEvent,
+                    attendeeId,
+                    attendeeName,
+                    attendeeEmail
+                );
 
-    selectedWaitingList.addAttendee(
-        attendeeId,
-        attendeeName,
-        attendeeEmail
-    );
+                refreshWaitingListTable();
 
-    refreshWaitingListTable();
-
-    JOptionPane.showMessageDialog(
-        this,
-        "Event is full! Attendee added to the waiting list.",
-        "Waiting List",
-        JOptionPane.INFORMATION_MESSAGE
-    );
-}
+                JOptionPane.showMessageDialog(
+                    this,
+                    "Event is full! Attendee added to the waiting list.",
+                    "Waiting List",
+                    JOptionPane.INFORMATION_MESSAGE
+                );
+            }
 
             idField.setText("");
             nameField.setText("");
@@ -579,32 +627,75 @@ registerButton.addActionListener(e -> {
     }
 
 private void refreshWaitingListTable() {
-
+    if (tableModel == null) {
+            return;
+        }
     tableModel.setRowCount(0);
 
     String selectedEvent = (String) eventBox.getSelectedItem();
-
     if (selectedEvent == null) {
         return;
     }
-    WaitingList selectedWaitingList = waitingLists.get(selectedEvent);
 
-    if (selectedWaitingList == null) {
-        return;
-    }
+    for (WaitingListEntry entry :
+                    registrationService.getWaitingListForEvent(selectedEvent)) {
 
-    for (WaitingList.Attendee attendee :
-            selectedWaitingList.getWaitingAttendees()) {
-
-        tableModel.addRow(new Object[]{
-            attendee.getPriority(),
-            attendee.getId(),
-            attendee.getName(),
-            attendee.getEmail()
-        });
+                tableModel.addRow(new Object[]{
+                    entry.getPriority(),
+                    entry.getAttendeeId(),
+                    entry.getName(),
+                    entry.getEmail()
+                });
     }
 }
 
+public static int getWaitingListCountForEvent(String eventIdOrLabel) {
+        if (eventIdOrLabel == null) {
+            return 0;
+        }
+        WaitingList direct = waitingLists.get(eventIdOrLabel);
+        if (direct != null) {
+            return direct.size();
+        }
+        for (Map.Entry<String, WaitingList> entry : waitingLists.entrySet()) {
+            String key = entry.getKey();
+            if (key.equalsIgnoreCase(eventIdOrLabel)
+                    || key.toUpperCase().contains("(" + eventIdOrLabel.trim().toUpperCase() + ")")) {
+                return entry.getValue().size();
+            }
+        }
+        return 0;
+    }
+
+// Load all events from the Events database table
+private void loadEventsIntoComboBox() {
+
+    // Clear existing combo box items
+    eventBox.removeAllItems();
+
+    // Retrieve all events from EventManager
+    for (String[] event : eventManager.getAllEvents()) {
+
+        String eventId = event[0];
+        String eventName = event[1];
+
+        // Display format: Event Name (Event ID)
+        String displayEvent = eventName + " (" + eventId + ")";
+
+        // Add event to the combo box
+        eventBox.addItem(displayEvent);
+
+        // Initialize waiting list and registration count
+        registeredCounts.putIfAbsent(displayEvent, 0);
+        waitingLists.putIfAbsent(displayEvent, new WaitingList());
+    }
+
+    // Select the first event automatically
+    if (eventBox.getItemCount() > 0) {
+        eventBox.setSelectedIndex(0);
+        refreshWaitingListTable();
+    }
+}
  
    @Override
 public void actionPerformed(ActionEvent e) {
@@ -636,4 +727,3 @@ if (e.getSource() == backButton) {
         }
     }
 }
-

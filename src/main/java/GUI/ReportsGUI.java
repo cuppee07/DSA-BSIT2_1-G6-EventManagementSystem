@@ -3,6 +3,7 @@ package GUI;
 //ali
 
 import service.AttendeeManager;
+import service.EventManager;
 
 import javax.swing.*;
 import javax.swing.border.*;
@@ -17,6 +18,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ExecutionException;
+import java.util.function.Consumer;
 
 public class ReportsGUI extends JFrame {
 
@@ -53,21 +55,37 @@ public class ReportsGUI extends JFrame {
     private static final String ATTENDANCE_VIEW = "Attendance Report";
     private static final String SUMMARY_VIEW = "Event Summary";
     private static final String STATUS_UNAVAILABLE = "Unavailable";
+    private static final String CHECKED_IN = "Checked-in";
+    private static final String REGISTERED = "Registered";
+    private static final String DID_NOT_ATTEND = "Did Not Attend";
 
     private DefaultTableModel tableModel;      // attendee list
     private JTable table;
 
     // event dropdown of the Attendance Report (Event Summary has its own: eventCombo)
     private JComboBox<String> attendanceEventCombo = new JComboBox<>();
-
+    
+    private final dsa.WaitingList waitingList = dsa.WaitingList.getInstance();
     private final List<EventInfo> events = new ArrayList<>();
+    private final Map<String, EventInfo> manuallyAddedEvents = new LinkedHashMap<>();
+    private SwingWorker<List<String[]>, Void> eventLoad;
     private boolean selectingEvent; // stops the two dropdowns from triggering each other
 
     private JLabel attendeeHeader; // title of the Attendee List card
-    // Attendees supplied through the report API and registrations read from the shared database.
+    // Attendees supplied through the report API.
     private final Map<String, List<Object[]>> attendeesByEvent = new LinkedHashMap<>();
-    private final Map<String, List<Object[]>> registeredByEvent = new LinkedHashMap<>();
+    private final CheckInGUI.AttendeeStore attendeeStore = CheckInGUI.AttendeeStore.getInstance();
+    private final Consumer<CheckInGUI.Attendee> onRegistered = attendee ->
+            SwingUtilities.invokeLater(() -> {
+                if (isDisplayable()) {
+                    refreshSelectedEvent();
+                }
+            });
+    private List<String[]> managedAttendees = Collections.emptyList();
+    private List<String[]> savedCheckIns = Collections.emptyList();
+    private boolean checkInsLoaded;
     private SwingWorker<List<String[]>, Void> attendeeLoad;
+    private final JLabel eventLoadStatus = new JLabel();
     private final JLabel loadStatus = new JLabel();
 
     private JPanel reportCards;  // switches between the two report views
@@ -75,12 +93,6 @@ public class ReportsGUI extends JFrame {
 
     public ReportsGUI() {
         super("Event Management System");
-
-        try {
-            UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName());
-        } catch (Exception e) {
-            System.out.println("Could not load system look and feel");
-        }
 
         setDefaultCloseOperation(DISPOSE_ON_CLOSE);
         setSize(1000, 650);
@@ -95,11 +107,22 @@ public class ReportsGUI extends JFrame {
         setContentPane(mainPanel);
 
         backBtn.addActionListener(e -> goBack());
-        generateBtn.addActionListener(e -> reloadAttendees());
+        generateBtn.addActionListener(e -> reloadReports());
         addWindowListener(new WindowAdapter() {
             @Override
+            public void windowOpened(WindowEvent e) {
+                attendeeStore.addRegistrationListener(onRegistered);
+            }
+
+            @Override
             public void windowActivated(WindowEvent e) {
-                reloadAttendees();
+                refreshSelectedEvent();
+                reloadReports();
+            }
+
+            @Override
+            public void windowClosed(WindowEvent e) {
+                attendeeStore.removeRegistrationListener(onRegistered);
             }
         });
 
@@ -112,6 +135,7 @@ public class ReportsGUI extends JFrame {
     private void showReport(String view) {
         ((CardLayout) reportCards.getLayout()).show(reportCards, view);
         rightHeader.setText(view);
+        refreshSelectedEvent();
     }
 
     /** Closes this screen and goes back to the Dashboard. */
@@ -139,6 +163,10 @@ public class ReportsGUI extends JFrame {
         content.add(Box.createVerticalStrut(30));
         content.add(generateBtn);
         content.add(Box.createVerticalStrut(10));
+        eventLoadStatus.setFont(NORMAL);
+        eventLoadStatus.setForeground(TEXT);
+        eventLoadStatus.setAlignmentX(Component.LEFT_ALIGNMENT);
+        content.add(eventLoadStatus);
         loadStatus.setFont(NORMAL);
         loadStatus.setForeground(TEXT);
         loadStatus.setAlignmentX(Component.LEFT_ALIGNMENT);
@@ -175,8 +203,6 @@ public class ReportsGUI extends JFrame {
     }
 
     private JPanel createRightSide() {
-        loadEvents();
-
         reportCards = new JPanel(new CardLayout());
         reportCards.setBackground(Color.WHITE);
         reportCards.add(createAttendanceView(), ATTENDANCE_VIEW);
@@ -198,7 +224,7 @@ public class ReportsGUI extends JFrame {
         };
         attendanceEventCombo.addActionListener(onPick);
         eventCombo.addActionListener(onPick);
-        selectEvent(0); // first event by default
+        selectEvent(-1);
 
         return card;
     }
@@ -281,46 +307,115 @@ public class ReportsGUI extends JFrame {
         panel.add(valueLabel, gbc);
     }
 
-    /** The events in the dropdown. They start with no participants. */
-    private void loadEvents() {
-        events.add(new EventInfo("EVT001", "Tech Summit"));
-        events.add(new EventInfo("EVT002", "Art Workshop"));
-        events.add(new EventInfo("EVT003", "Business Forum"));
+    private void reloadReports() {
+        reloadEvents();
+        reloadAttendees();
+    }
 
-        for (EventInfo ev : events) {
-            attendeesByEvent.put(ev.id, new ArrayList<>());
-            String label = ev.name + " (" + ev.id + ")";
-            eventCombo.addItem(label);
-            attendanceEventCombo.addItem(label);
+    private void reloadEvents() {
+        if (eventLoad != null) {
+            return;
         }
+        eventLoadStatus.setText("Loading events...");
+        eventLoad = new SwingWorker<List<String[]>, Void>() {
+            @Override
+            protected List<String[]> doInBackground() {
+                List<String[]> rows = new ArrayList<>();
+                for (String[] event : new EventManager().getAllEvents()) {
+                    rows.add(event);
+                }
+                return rows;
+            }
+
+            @Override
+            protected void done() {
+                try {
+                    Map<String, EventInfo> eventsById = new LinkedHashMap<>();
+                    for (String[] row : get()) {
+                        eventsById.put(row[0], new EventInfo(row[0], row[1]));
+                    }
+                    manuallyAddedEvents.forEach(eventsById::putIfAbsent);
+                    updateEventChoices(eventsById);
+                    eventLoadStatus.setText(events.isEmpty() ? "No events found." : "");
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    eventLoadStatus.setText("Could not load events.");
+                } catch (ExecutionException e) {
+                    eventLoadStatus.setText("Could not load events.");
+                } finally {
+                    eventLoad = null;
+                }
+            }
+        };
+        eventLoad.execute();
+    }
+
+    private void updateEventChoices(Map<String, EventInfo> eventsById) {
+        int selectedIndex = attendanceEventCombo.getSelectedIndex();
+        String selectedId = selectedIndex >= 0 ? events.get(selectedIndex).id : null;
+        Map<String, EventInfo> previousEvents = new LinkedHashMap<>();
+        for (EventInfo event : events) {
+            previousEvents.put(event.id, event);
+        }
+
+        events.clear();
+        attendeesByEvent.keySet().retainAll(eventsById.keySet());
+        DefaultComboBoxModel<String> summaryModel = new DefaultComboBoxModel<>();
+        DefaultComboBoxModel<String> attendanceModel = new DefaultComboBoxModel<>();
+        int nextIndex = 0;
+        for (EventInfo event : eventsById.values()) {
+            String id = event.id;
+            EventInfo previous = previousEvents.get(id);
+            if (previous != null) {
+                event.waiting = previous.waiting;
+            }
+            if (id.equals(selectedId)) {
+                nextIndex = events.size();
+            }
+            events.add(event);
+            attendeesByEvent.computeIfAbsent(id, key -> new ArrayList<>());
+            String label = event.name + " (" + id + ")";
+            summaryModel.addElement(label);
+            attendanceModel.addElement(label);
+        }
+
+        selectingEvent = true;
+        eventCombo.setModel(summaryModel);
+        attendanceEventCombo.setModel(attendanceModel);
+        selectingEvent = false;
+        selectEvent(events.isEmpty() ? -1 : nextIndex);
     }
 
     private void reloadAttendees() {
         if (attendeeLoad != null) {
             return;
         }
-        loadStatus.setText("Loading attendees...");
-
+        loadStatus.setText("Loading attendance...");
         attendeeLoad = new SwingWorker<List<String[]>, Void>() {
+            private final List<String[]> directory = new ArrayList<>();
+
             @Override
-            protected List<String[]> doInBackground() {
-                List<String[]> attendees = new ArrayList<>();
+            protected List<String[]> doInBackground() throws Exception {
                 for (String[] attendee : new AttendeeManager().getAllAttendees()) {
-                    attendees.add(attendee);
+                    directory.add(attendee);
                 }
-                return attendees;
+                return new EventManager().getCheckedInRegistrations();
             }
 
             @Override
             protected void done() {
                 try {
-                    loadRegisteredAttendees(get());
+                    savedCheckIns = get();
+                    managedAttendees = directory;
+                    checkInsLoaded = true;
+                    refreshSelectedEvent();
                     loadStatus.setText("");
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
-                    loadStatus.setText("Could not load attendees.");
+                    loadStatus.setText("Could not load attendance.");
                 } catch (ExecutionException e) {
-                    loadStatus.setText("Could not load attendees.");
+                    e.getCause().printStackTrace();
+                    loadStatus.setText("Could not load attendance.");
                 } finally {
                     attendeeLoad = null;
                 }
@@ -329,39 +424,59 @@ public class ReportsGUI extends JFrame {
         attendeeLoad.execute();
     }
 
-    private void loadRegisteredAttendees(List<String[]> attendees) {
-        Map<String, List<Object[]>> registrations = new LinkedHashMap<>();
-        for (String[] attendee : attendees) {
-            // AttendeePanel passes the full dropdown label to AttendeeManager.
-            String event = attendee[3].trim();
-            int idStart = event.lastIndexOf('(');
-            String eventId = idStart >= 0 && event.endsWith(")")
-                    ? event.substring(idStart + 1, event.length() - 1).trim() : event;
-            eventId = eventId.toUpperCase(Locale.ROOT);
+    private static String eventKey(String eventLabel) {
+        String event = eventLabel.trim();
+        int idStart = event.lastIndexOf('(');
+        String id = idStart >= 0 && event.endsWith(")")
+                ? event.substring(idStart + 1, event.length() - 1).trim() : event;
+        return id.toUpperCase(Locale.ROOT);
+    }
 
-            registrations.computeIfAbsent(eventId, key -> new ArrayList<>())
-                    .add(new Object[]{attendee[0], attendee[1], attendee[2], STATUS_UNAVAILABLE});
+    private void markSavedCheckIns(EventInfo event, Map<String, Object[]> rows) {
+        for (String[] checkIn : savedCheckIns) {
+            String label = checkIn[3];
+            if (!matchesEvent(event, label)) {
+                continue;
+            }
+
+            String attendeeId = checkIn[1];
+            if (attendeeId == null) {
+                for (Object[] row : rows.values()) {
+                    String candidateId = row[0].toString();
+                    if (checkIn[0].equals(EventManager.registrationIdFor(candidateId, label))) {
+                        attendeeId = candidateId;
+                        break;
+                    }
+                }
+            }
+
+            if (attendeeId == null) {
+                rows.put("registration:" + checkIn[0],
+                        new Object[]{"-", checkIn[2], "", CHECKED_IN});
+            } else {
+                String id = attendeeId.toUpperCase(Locale.ROOT);
+                Object[] attendee = rows.get(id);
+                if (attendee == null) {
+                    rows.put(id, new Object[]{attendeeId, checkIn[2], "", CHECKED_IN});
+                } else {
+                    rows.put(id, new Object[]{attendee[0], attendee[1], attendee[2], CHECKED_IN});
+                }
+            }
         }
-        registeredByEvent.clear();
-        registeredByEvent.putAll(registrations);
-        refreshSelectedEvent();
     }
 
     // ================= INPUT (call these to put data in the reports) =================
 
     /** Adds a new event to both dropdowns. */
     public void addEvent(String id, String name) {
-        events.add(new EventInfo(id, name));
-        attendeesByEvent.put(id, new ArrayList<>());
-
-        String label = name + " (" + id + ")";
-        selectingEvent = true;
-        eventCombo.addItem(label);
-        attendanceEventCombo.addItem(label);
-        selectingEvent = false;
-
-        if (events.size() == 1) {
-            selectEvent(0);
+        Map<String, EventInfo> eventsById = new LinkedHashMap<>();
+        for (EventInfo event : events) {
+            eventsById.put(event.id, event);
+        }
+        EventInfo event = new EventInfo(id, name);
+        if (eventsById.putIfAbsent(id, event) == null) {
+            manuallyAddedEvents.put(id, event);
+            updateEventChoices(eventsById);
         }
     }
 
@@ -371,7 +486,7 @@ public class ReportsGUI extends JFrame {
         if (list == null) {
             return; // unknown event
         }
-        list.add(new Object[]{id, name, email, checkedIn ? "Checked-in" : "Not Checked-in"});
+        list.add(new Object[]{id, name, email, checkedIn ? CHECKED_IN : REGISTERED});
         refreshSelectedEvent();
     }
 
@@ -392,6 +507,12 @@ public class ReportsGUI extends JFrame {
     /** Shows the chosen event everywhere: attendee list, event details and summary totals. */
     private void selectEvent(int index) {
         if (index < 0 || index >= events.size()) {
+            tableModel.setRowCount(0);
+            attendeeHeader.setText("Attendee List");
+            totalRegisteredValue.setText("-");
+            totalCheckedInValue.setText("-");
+            attendanceRateValue.setText("-");
+            waitingListValue.setText("-");
             return;
         }
         EventInfo ev = events.get(index);
@@ -406,34 +527,51 @@ public class ReportsGUI extends JFrame {
         for (Object[] row : attendeesByEvent.get(ev.id)) {
             rows.put(row[0].toString().toUpperCase(Locale.ROOT), row);
         }
-        List<Object[]> registrations = registeredByEvent.getOrDefault(
-                ev.id.toUpperCase(Locale.ROOT), Collections.emptyList());
-        for (Object[] row : registrations) {
-            String id = row[0].toString().toUpperCase(Locale.ROOT);
-            Object[] supplied = rows.get(id);
-            rows.put(id, supplied == null ? row : new Object[]{row[0], row[1], row[2], supplied[3]});
+        for (String[] attendee : managedAttendees) {
+            if (matchesEvent(ev, attendee[3])) {
+                String id = attendee[0].toUpperCase(Locale.ROOT);
+                rows.putIfAbsent(id, new Object[]{attendee[0], attendee[1], attendee[2], DID_NOT_ATTEND});
+            }
         }
+        mergeSessionAttendees(ev, rows);
+        markSavedCheckIns(ev, rows);
 
+        int registered = 0;
         int checkedIn = 0;
-        boolean statusMissing = false;
         tableModel.setRowCount(0);
         for (Object[] row : rows.values()) {
             tableModel.addRow(row);
-            if ("Checked-in".equals(row[3])) {
+            if (CHECKED_IN.equals(row[3])) {
                 checkedIn++;
-            }
-            if (STATUS_UNAVAILABLE.equals(row[3])) {
-                statusMissing = true;
+                registered++;
+            } else if (REGISTERED.equals(row[3])) {
+                registered++;
             }
         }
         attendeeHeader.setText("Attendee List - " + ev.name);
 
-        int total = rows.size();
-        String rate = total == 0 ? "0%" : Math.round(100.0 * checkedIn / total) + "%";
-        totalRegisteredValue.setText(String.valueOf(total));
-        totalCheckedInValue.setText(statusMissing ? STATUS_UNAVAILABLE : String.valueOf(checkedIn));
-        attendanceRateValue.setText(statusMissing ? STATUS_UNAVAILABLE : rate);
-        waitingListValue.setText(String.valueOf(ev.waiting));
+        String rate = registered == 0 ? "0%" : Math.round(100.0 * checkedIn / registered) + "%";
+        totalRegisteredValue.setText(String.valueOf(registered));
+        totalCheckedInValue.setText(checkInsLoaded ? String.valueOf(checkedIn) : STATUS_UNAVAILABLE);
+        attendanceRateValue.setText(checkInsLoaded ? rate : STATUS_UNAVAILABLE);
+        int waitingCount = Registration.getWaitingListCountForEvent(ev.id);
+        if (waitingCount == 0 && ev.waiting > 0) {
+            waitingCount = ev.waiting;
+        }
+        waitingListValue.setText(String.valueOf(waitingCount));
+    }
+
+    private void mergeSessionAttendees(EventInfo event, Map<String, Object[]> rows) {
+        for (CheckInGUI.Attendee attendee : attendeeStore.getAll()) {
+            if (!matchesEvent(event, attendee.getEvent())) {
+                continue;
+            }
+            String id = attendee.getId().toUpperCase(Locale.ROOT);
+            Object[] existing = rows.get(id);
+            boolean checkedIn = attendee.isCheckedIn() || (existing != null && CHECKED_IN.equals(existing[3]));
+            rows.put(id, new Object[]{attendee.getId(), attendee.getName(), attendee.getEmail(),
+                checkedIn ? CHECKED_IN : REGISTERED});
+        }
     }
 
     private JPanel createAttendeeList() {
@@ -553,6 +691,14 @@ public class ReportsGUI extends JFrame {
         return attendanceEventCombo;
     }
 
+    private static boolean matchesEvent(EventInfo event, String label) {
+        if (label == null) {
+            return false;
+        }
+        String key = eventKey(label);
+        return key.equalsIgnoreCase(event.id) || key.equalsIgnoreCase(event.name.trim());
+    }
+
     private static class EventInfo {
 
         final String id;
@@ -574,10 +720,12 @@ public class ReportsGUI extends JFrame {
                     table, value, isSelected, hasFocus, row, column);
             label.setBorder(new EmptyBorder(0, 12, 0, 0));
             if (!isSelected) {
-                if (STATUS_UNAVAILABLE.equals(value)) {
-                    label.setForeground(TEXT);
+                if (CHECKED_IN.equals(value)) {
+                    label.setForeground(GREEN);
+                } else if (DID_NOT_ATTEND.equals(value)) {
+                    label.setForeground(RED);
                 } else {
-                    label.setForeground("Checked-in".equals(value) ? GREEN : RED);
+                    label.setForeground(TEXT);
                 }
             }
             return label;

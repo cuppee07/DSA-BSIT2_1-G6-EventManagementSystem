@@ -297,7 +297,191 @@ public class RegistrationService {
             e.printStackTrace();
         }
     }
+    
+public static class WaitingListEntry {
+        private final int priority;
+        private final String attendeeId;
+        private final String name;
+        private final String email;
 
+        public WaitingListEntry(int priority, String attendeeId, String name, String email) {
+            this.priority = priority;
+            this.attendeeId = attendeeId;
+            this.name = name;
+            this.email = email;
+        }
+
+        public int getPriority() {
+            return priority;
+        }
+
+        public String getAttendeeId() {
+            return attendeeId;
+        }
+
+        public String getName() {
+            return name;
+        }
+
+        public String getEmail() {
+            return email;
+        }
+    }
+
+    public boolean addToWaitingList(String eventLabel, String attendeeId, String name, String email) {
+        if (isBlank(eventLabel) || isBlank(attendeeId) || isBlank(name) || isBlank(email)) {
+            return false;
+        }
+
+        String cleanEvent = eventLabel.trim();
+        String cleanId = attendeeId.trim();
+        String cleanName = name.trim();
+        String cleanEmail = email.trim();
+
+        String nextPrioritySql = "SELECT COALESCE(MAX(priority), 0) + 1 AS next_prio FROM waiting_list WHERE event_label = ?";
+        String insertSql = "INSERT INTO waiting_list (event_label, priority, attendee_id, name, email) VALUES (?, ?, ?, ?, ?)";
+
+        try (Connection conn = getConnection()) {
+            int nextPriority = 1;
+            try (PreparedStatement prioStmt = conn.prepareStatement(nextPrioritySql)) {
+                prioStmt.setString(1, cleanEvent);
+                try (ResultSet rs = prioStmt.executeQuery()) {
+                    if (rs.next()) {
+                        nextPriority = rs.getInt("next_prio");
+                    }
+                }
+            }
+
+            try (PreparedStatement insertStmt = conn.prepareStatement(insertSql)) {
+                insertStmt.setString(1, cleanEvent);
+                insertStmt.setInt(2, nextPriority);
+                insertStmt.setString(3, cleanId);
+                insertStmt.setString(4, cleanName);
+                insertStmt.setString(5, cleanEmail);
+                insertStmt.executeUpdate();
+            }
+            return true;
+
+        } catch (SQLException e) {
+            e.printStackTrace();
+            return false;
+        }
+    }
+
+    public List<WaitingListEntry> getWaitingListForEvent(String eventLabel) {
+        List<WaitingListEntry> list = new ArrayList<>();
+        if (isBlank(eventLabel)) {
+            return list;
+        }
+
+        String sql = "SELECT priority, attendee_id, name, email FROM waiting_list "
+                   + "WHERE event_label = ? ORDER BY priority ASC, id ASC";
+
+        try (Connection conn = getConnection();
+             PreparedStatement stmt = conn.prepareStatement(sql)) {
+
+            stmt.setString(1, eventLabel.trim());
+            try (ResultSet rs = stmt.executeQuery()) {
+                while (rs.next()) {
+                    list.add(new WaitingListEntry(
+                            rs.getInt("priority"),
+                            rs.getString("attendee_id"),
+                            rs.getString("name"),
+                            rs.getString("email")
+                    ));
+                }
+            }
+
+        } catch (SQLException e) {
+            e.printStackTrace();
+        }
+        return list;
+    }
+
+    public WaitingListEntry pollNextWaitingAttendee(String eventLabel) {
+        if (isBlank(eventLabel)) {
+            return null;
+        }
+
+        String cleanEvent = eventLabel.trim();
+        String selectSql = "SELECT id, priority, attendee_id, name, email FROM waiting_list "
+                         + "WHERE event_label = ? ORDER BY priority ASC, id ASC LIMIT 1";
+        String deleteSql = "DELETE FROM waiting_list WHERE id = ?";
+
+        try (Connection conn = getConnection()) {
+            conn.setAutoCommit(false);
+
+            int rowId = -1;
+            WaitingListEntry entry = null;
+
+            try (PreparedStatement selectStmt = conn.prepareStatement(selectSql)) {
+                selectStmt.setString(1, cleanEvent);
+                try (ResultSet rs = selectStmt.executeQuery()) {
+                    if (rs.next()) {
+                        rowId = rs.getInt("id");
+                        entry = new WaitingListEntry(
+                                rs.getInt("priority"),
+                                rs.getString("attendee_id"),
+                                rs.getString("name"),
+                                rs.getString("email")
+                        );
+                    }
+                }
+            }
+
+            if (entry != null && rowId != -1) {
+                try (PreparedStatement deleteStmt = conn.prepareStatement(deleteSql)) {
+                    deleteStmt.setInt(1, rowId);
+                    deleteStmt.executeUpdate();
+                }
+            }
+
+            conn.commit();
+            return entry;
+
+        } catch (SQLException e) {
+            e.printStackTrace();
+            return null;
+        }
+    }
+
+    public int getWaitingListCountForEvent(String eventIdOrLabel) {
+        if (isBlank(eventIdOrLabel)) {
+            return 0;
+        }
+
+        String trimmed = eventIdOrLabel.trim();
+        String exactSql = "SELECT COUNT(*) AS cnt FROM waiting_list WHERE event_label = ?";
+        String idSuffixSql = "SELECT COUNT(*) AS cnt FROM waiting_list WHERE UPPER(event_label) LIKE ?";
+
+        try (Connection conn = getConnection()) {
+            try (PreparedStatement stmt = conn.prepareStatement(exactSql)) {
+                stmt.setString(1, trimmed);
+                try (ResultSet rs = stmt.executeQuery()) {
+                    if (rs.next()) {
+                        int exactCount = rs.getInt("cnt");
+                        if (exactCount > 0) {
+                            return exactCount;
+                        }
+                    }
+                }
+            }
+
+            try (PreparedStatement stmt = conn.prepareStatement(idSuffixSql)) {
+                stmt.setString(1, "%(" + trimmed.toUpperCase() + ")");
+                try (ResultSet rs = stmt.executeQuery()) {
+                    if (rs.next()) {
+                        return rs.getInt("cnt");
+                    }
+                }
+            }
+
+        } catch (SQLException e) {
+            e.printStackTrace();
+        }
+        return 0;
+    }
+    
     private int findIndexById(String id) {
         for (int i = 0; i < registrations.size(); i++) {
             if (registrations.get(i).getRegistrationId().equalsIgnoreCase(id)) {

@@ -152,6 +152,7 @@ public class Login extends JFrame implements ActionListener {
         signupLinkButton = new JButton("<html>Don't have an account? <b>Sign up</b></html>");
         signupLinkButton.setFont(new Font("Segoe UI", Font.PLAIN, 13));
         signupLinkButton.setBorderPainted(false);
+        signupLinkButton.setOpaque(true);
         signupLinkButton.setContentAreaFilled(false);
         signupLinkButton.setFocusPainted(false);
         signupLinkButton.setForeground(new Color(114, 91, 155));
