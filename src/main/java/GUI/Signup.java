@@ -15,8 +15,8 @@ import java.awt.event.ActionEvent;
 import java.awt.event.ActionListener;
 import java.net.URL;
 import java.sql.Connection;
-import java.sql.DriverManager;
 import java.sql.PreparedStatement;
+import java.sql.ResultSet;
 
 public class Signup extends JFrame implements ActionListener {
 
@@ -47,13 +47,13 @@ public class Signup extends JFrame implements ActionListener {
         leftPanel.setBackground(new Color(243, 239, 249));
         leftPanel.setBounds(0, 0, 450, 600);
         mainPanel.add(leftPanel);
-        
+
         int iconWidth = 150;
         int iconHeight = 150;
-        
+
         JLabel iconLabel = new JLabel();
         iconLabel.setBounds(150, 110, iconWidth, iconHeight);
-        
+
         URL imgURL = getClass().getResource("/GUIicons/eventplan.png");
         if (imgURL != null) {
             ImageIcon originalIcon = new ImageIcon(imgURL);
@@ -141,7 +141,7 @@ public class Signup extends JFrame implements ActionListener {
         confirmPassTextField.setFont(new Font("Segoe UI", Font.PLAIN, 13));
         confirmPassTextField.setBounds(630, 295, 200, 32);
         mainPanel.add(confirmPassTextField);
-        
+
         showPasswordCheckBox = new JCheckBox("Show Password");
         showPasswordCheckBox.setFont(new Font("Segoe UI", Font.PLAIN, 12));
         showPasswordCheckBox.setBackground(new Color(255, 255, 255));
@@ -149,21 +149,39 @@ public class Signup extends JFrame implements ActionListener {
         showPasswordCheckBox.setBounds(630, 332, 200, 25);
         showPasswordCheckBox.addActionListener(e -> {
             if (showPasswordCheckBox.isSelected()) {
-                passTextField.setEchoChar((char) 0);         
+                passTextField.setEchoChar((char) 0);
                 confirmPassTextField.setEchoChar((char) 0);
             } else {
-                passTextField.setEchoChar('•');             
+                passTextField.setEchoChar('•');
                 confirmPassTextField.setEchoChar('•');
             }
         });
         mainPanel.add(showPasswordCheckBox);
-        
-        signupButton = new JButton("Sign Up");
+
+        signupButton = new JButton("Sign Up") {
+            @Override
+            protected void paintComponent(Graphics g) {
+                Graphics2D g2 = (Graphics2D) g.create();
+                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                Color bg = blue;
+                if (getModel().isPressed()) {
+                    bg = blue.darker();
+                } else if (getModel().isRollover()) {
+                    bg = blue.brighter();
+                }
+                g2.setColor(bg);
+                g2.fillRoundRect(0, 0, getWidth(), getHeight(), 8, 8);
+                g2.dispose();
+                super.paintComponent(g);
+            }
+        };
         signupButton.setFont(new Font("Segoe UI", Font.BOLD, 14));
         signupButton.setOpaque(true);
         signupButton.setContentAreaFilled(true);
         signupButton.setBackground(blue);
         signupButton.setForeground(Color.WHITE);
+        signupButton.setContentAreaFilled(false);
+        signupButton.setBorderPainted(false);
         signupButton.setFocusPainted(false);
         signupButton.setBounds(500, 370, 330, 40);
         signupButton.addActionListener(this);
@@ -196,7 +214,7 @@ public class Signup extends JFrame implements ActionListener {
             throw new RuntimeException(ex);
         }
     }
-    
+
     @Override
     public void actionPerformed(ActionEvent e) {
         if (e.getSource() == signupButton) {
@@ -218,34 +236,91 @@ public class Signup extends JFrame implements ActionListener {
                 JOptionPane.showMessageDialog(this, "Passwords do not match.", "Error", JOptionPane.ERROR_MESSAGE);
                 return;
             }
-            
-            String hashedPassword = DatabaseConnection.hashPassword(password);
-            try (Connection conn = DatabaseConnection.connect();
-                PreparedStatement pst = conn.prepareStatement("INSERT INTO users (email, username, password, role) VALUES (?, ?, ?, ?)")) {
-                
+
+            try (Connection conn = DatabaseConnection.connect()) {
                 if (conn == null) {
                     JOptionPane.showMessageDialog(this, "Failed to connect to the database.", "Connection Error", JOptionPane.ERROR_MESSAGE);
                     return;
                 }
-                
-                pst.setString(1, email);
-                pst.setString(2, username);
-                pst.setString(3, hashedPassword);
-                pst.setString(4, role);
-                
-                int rowsAffected = pst.executeUpdate();
-                if (rowsAffected > 0){
-                    JOptionPane.showMessageDialog(this, "Account created successfully! Please log in.");
+
+                String checkSql = "SELECT username, email FROM users WHERE LOWER(username) = LOWER(?) OR LOWER(email) = LOWER(?)";
+                boolean usernameExists = false;
+                boolean emailExists = false;
+
+                try (PreparedStatement checkPst = conn.prepareStatement(checkSql)) {
+                    checkPst.setString(1, username);
+                    checkPst.setString(2, email);
+
+                    try (ResultSet rs = checkPst.executeQuery()) {
+                        while (rs.next()) {
+                            String existingUsername = rs.getString("username");
+                            String existingEmail = rs.getString("email");
+
+                            if (existingUsername != null && existingUsername.equalsIgnoreCase(username)) {
+                                usernameExists = true;
+                            }
+                            if (existingEmail != null && existingEmail.equalsIgnoreCase(email)) {
+                                emailExists = true;
+                            }
+                        }
+                    }
+                }
+
+                if (usernameExists && emailExists) {
+                    JOptionPane.showMessageDialog(
+                        this,
+                        "There is already an account existing with this email, and this username is already taken.\nPlease make another username.",
+                        "Account Exists",
+                        JOptionPane.WARNING_MESSAGE
+                    );
                     dispose();
                     new Login().setVisible(true);
+                    return;
                 }
-            }
-            catch (Exception ex) {
+
+                if (usernameExists) {
+                    JOptionPane.showMessageDialog(
+                        this,
+                        "This username is already taken. Please make another username.",
+                        "Username Taken",
+                        JOptionPane.WARNING_MESSAGE
+                    );
+                    return;
+                }
+
+                if (emailExists) {
+                    JOptionPane.showMessageDialog(
+                        this,
+                        "There is already an account existing with this email. Do you want to proceed to Login Screen?",
+                        "Email Already Registered",
+                        JOptionPane.YES_OPTION
+                    );
+                    dispose();
+                    new Login().setVisible(true);
+                    return;
+                }
+
+                String hashedPassword = DatabaseConnection.hashPassword(password);
+                String insertSql = "INSERT INTO users (email, username, password, role) VALUES (?, ?, ?, ?)";
+
+                try (PreparedStatement pst = conn.prepareStatement(insertSql)) {
+                    pst.setString(1, email);
+                    pst.setString(2, username);
+                    pst.setString(3, hashedPassword);
+                    pst.setString(4, role);
+
+                    int rowsAffected = pst.executeUpdate();
+                    if (rowsAffected > 0) {
+                        JOptionPane.showMessageDialog(this, "Account created successfully! Please log in.");
+                        dispose();
+                        new Login().setVisible(true);
+                    }
+                }
+            } catch (Exception ex) {
                 ex.printStackTrace();
                 JOptionPane.showMessageDialog(this, "Database Error: " + ex.getMessage(), "Connection Error", JOptionPane.ERROR_MESSAGE);
             }
-        }
-        else if (e.getSource() == loginLinkButton) {
+        } else if (e.getSource() == loginLinkButton) {
             dispose();
             new Login().setVisible(true);
         }
