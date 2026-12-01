@@ -28,6 +28,10 @@ public class Login extends JFrame implements ActionListener {
     private Color blue = new Color(49, 70, 130);
 
     public Login() {
+        this("");
+    }
+
+    public Login(String prefilledUsername) {
         setTitle("EventEase - Login");
         setSize(900, 600);
         setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
@@ -41,16 +45,16 @@ public class Login extends JFrame implements ActionListener {
 
         JPanel leftPanel = new JPanel();
         leftPanel.setLayout(null);
-        leftPanel.setBackground(new Color(243, 239, 249)); 
+        leftPanel.setBackground(new Color(243, 239, 249));
         leftPanel.setBounds(0, 0, 450, 600);
         mainPanel.add(leftPanel);
-        
+
         int iconWidth = 150;
         int iconHeight = 150;
-        
+
         JLabel iconLabel = new JLabel();
         iconLabel.setBounds(150, 110, iconWidth, iconHeight);
-        
+
         URL imgURL = getClass().getResource("/GUIicons/eventplan.png");
         if (imgURL != null) {
             ImageIcon originalIcon = new ImageIcon(imgURL);
@@ -89,7 +93,7 @@ public class Login extends JFrame implements ActionListener {
         userLabel.setBounds(500, 175, 100, 30);
         mainPanel.add(userLabel);
 
-        userTextField = new JTextField();
+        userTextField = new JTextField(prefilledUsername != null ? prefilledUsername : "");
         userTextField.setFont(new Font("Segoe UI", Font.PLAIN, 14));
         userTextField.setBounds(610, 175, 220, 35);
         mainPanel.add(userTextField);
@@ -104,7 +108,7 @@ public class Login extends JFrame implements ActionListener {
         passTextField.setFont(new Font("Segoe UI", Font.PLAIN, 14));
         passTextField.setBounds(610, 240, 220, 35);
         mainPanel.add(passTextField);
-        
+
         showPasswordCheckBox = new JCheckBox("Show Password");
         showPasswordCheckBox.setFont(new Font("Segoe UI", Font.PLAIN, 12));
         showPasswordCheckBox.setBackground(new Color(255, 255, 255));
@@ -112,19 +116,34 @@ public class Login extends JFrame implements ActionListener {
         showPasswordCheckBox.setBounds(610, 280, 220, 25);
         showPasswordCheckBox.addActionListener(e -> {
             if (showPasswordCheckBox.isSelected()) {
-                passTextField.setEchoChar((char) 0); 
+                passTextField.setEchoChar((char) 0);
             } else {
-                passTextField.setEchoChar('•');      
+                passTextField.setEchoChar('•');
             }
         });
         mainPanel.add(showPasswordCheckBox);
 
-        loginButton = new JButton("Login");
+        loginButton = new JButton("Login") {
+            @Override
+            protected void paintComponent(Graphics g) {
+                Graphics2D g2 = (Graphics2D) g.create();
+                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                Color bg = blue;
+                if (getModel().isPressed()) {
+                    bg = blue.darker();
+                } else if (getModel().isRollover()) {
+                    bg = blue.brighter();
+                }
+                g2.setColor(bg);
+                g2.fillRoundRect(0, 0, getWidth(), getHeight(), 8, 8);
+                g2.dispose();
+                super.paintComponent(g);
+            }
+        };
         loginButton.setFont(new Font("Segoe UI", Font.BOLD, 14));
-        loginButton.setOpaque(true);
-        loginButton.setContentAreaFilled(true);
-        loginButton.setBackground(blue);
         loginButton.setForeground(Color.WHITE);
+        loginButton.setContentAreaFilled(false);
+        loginButton.setBorderPainted(false);
         loginButton.setFocusPainted(false);
         loginButton.setBounds(500, 320, 330, 40);
         loginButton.addActionListener(this);
@@ -139,9 +158,8 @@ public class Login extends JFrame implements ActionListener {
         signupLinkButton.setBounds(500, 380, 330, 30);
         signupLinkButton.addActionListener(this);
         mainPanel.add(signupLinkButton);
-        
     }
-    
+
     @Override
     public void actionPerformed(ActionEvent e) {
         if (e.getSource() == loginButton) {
@@ -154,15 +172,15 @@ public class Login extends JFrame implements ActionListener {
             }
 
             String hashedPassword = DatabaseConnection.hashPassword(password);
-                
+
             try (Connection conn = DatabaseConnection.connect();
-                PreparedStatement pst = conn.prepareStatement("SELECT role FROM users WHERE username = ? AND password = ?")) {
-                
+                 PreparedStatement pst = conn.prepareStatement("SELECT role FROM users WHERE username = ? AND password = ?")) {
+
                 if (conn == null) {
                     JOptionPane.showMessageDialog(this, "Failed to connect to the database.", "Connection Error", JOptionPane.ERROR_MESSAGE);
                     return;
                 }
-                    
+
                 pst.setString(1, username);
                 pst.setString(2, hashedPassword);
 
@@ -171,26 +189,23 @@ public class Login extends JFrame implements ActionListener {
                         String role = rs.getString("role");
                         dispose();
 
-                        if("Admin".equalsIgnoreCase(role)) {
-                            new Dashboard(username).setVisible(true); 
-                        } 
-                        else if("Attendee".equalsIgnoreCase(role)) {
+                        if ("Admin".equalsIgnoreCase(role)) {
+                            new Dashboard(username).setVisible(true);
+                        } else if ("Attendee".equalsIgnoreCase(role)) {
                             new Registration("ATTENDEE").setVisible(true);
-                        }
-                        else{
+                        } else {
                             JOptionPane.showMessageDialog(null, "Unknown role: " + role, "Login Error", JOptionPane.ERROR_MESSAGE);
                             new Login().setVisible(true);
                         }
-                    } 
-                    
+                    } else {
+                        JOptionPane.showMessageDialog(this, "Invalid username or password.", "Login Failed", JOptionPane.ERROR_MESSAGE);
+                    }
                 }
-            } 
-            catch (Exception ex) {
+            } catch (Exception ex) {
                 ex.printStackTrace();
                 JOptionPane.showMessageDialog(this, "Database Error: " + ex.getMessage(), "Error", JOptionPane.ERROR_MESSAGE);
             }
-        } 
-        else if (e.getSource() == signupLinkButton) {
+        } else if (e.getSource() == signupLinkButton) {
             dispose();
             new Signup().setVisible(true);
         }
