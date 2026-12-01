@@ -52,5 +52,3 @@ VALUES (
 );
 
 ALTER TABLE users AUTO_INCREMENT = 2;
-ALTER TABLE event_db.registrations
-    ADD COLUMN attendee_id VARCHAR(50) AFTER registration_id;
