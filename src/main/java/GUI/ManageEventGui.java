@@ -231,10 +231,6 @@ public class ManageEventGui extends JFrame implements ActionListener{
         pnlList.add(hdrList);
  
         eventManager = new EventManager();
-        eventManager.addEvent("EVT001", "Tech Summit",    "11/13/2026", "Technology", 5);
-        eventManager.addEvent("EVT002", "Art Workshop",   "11/22/2026", "Arts",        5);
-        eventManager.addEvent("EVT003", "Business Forum", "11/27/2026", "Business",    5);
-        
 
         model = new DefaultTableModel(columns, 0);
         refreshTable();
