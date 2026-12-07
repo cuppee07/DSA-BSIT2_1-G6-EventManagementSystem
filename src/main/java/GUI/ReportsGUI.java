@@ -56,6 +56,7 @@ public class ReportsGUI extends JFrame {
     private static final String SUMMARY_VIEW = "Event Summary";
     private static final String STATUS_UNAVAILABLE = "Unavailable";
     private static final String CHECKED_IN = "Checked-in";
+    private static final String CHECKED_OUT = "Checked Out";
     private static final String REGISTERED = "Registered";
     private static final String DID_NOT_ATTEND = "Did Not Attend";
 
@@ -104,11 +105,29 @@ public class ReportsGUI extends JFrame {
         setLocationRelativeTo(null);
         setResizable(false);
 
-        JPanel mainPanel = new JPanel(new BorderLayout(16, 0));
+        JPanel leftSide = createLeftSide();
+        JPanel rightSide = createRightSide();
+        int leftWidth = leftSide.getPreferredSize().width;
+        int columnGap = 16;
+
+        JPanel mainPanel = new JPanel() {
+            @Override
+            public void doLayout() {
+                Insets padding = getInsets();
+                int availableWidth = getWidth() - padding.left - padding.right;
+                int panelHeight = Math.max(0, getHeight() - padding.top - padding.bottom);
+                int rightWidth = Math.max(0, availableWidth - leftWidth - columnGap);
+
+                leftSide.setBounds(padding.left, padding.top, leftWidth, panelHeight);
+                rightSide.setBounds(padding.left + leftWidth + columnGap, padding.top,
+                        rightWidth, panelHeight);
+            }
+        };
+        mainPanel.setLayout(null);
         mainPanel.setBackground(WINDOW_BG);
         mainPanel.setBorder(new EmptyBorder(14, 14, 14, 14));
-        mainPanel.add(createLeftSide(), BorderLayout.WEST);
-        mainPanel.add(createRightSide(), BorderLayout.CENTER);
+        mainPanel.add(leftSide);
+        mainPanel.add(rightSide);
         setContentPane(mainPanel);
 
         backBtn.addActionListener(e -> goBack());
@@ -463,7 +482,7 @@ public class ReportsGUI extends JFrame {
                 Object[] attendee = rows.get(id);
                 if (attendee == null) {
                     rows.put(id, new Object[]{attendeeId, checkIn[2], "", CHECKED_IN});
-                } else {
+                } else if (!CHECKED_OUT.equals(attendee[3])) {
                     rows.put(id, new Object[]{attendee[0], attendee[1], attendee[2], CHECKED_IN});
                 }
             }
@@ -538,15 +557,15 @@ public class ReportsGUI extends JFrame {
                 rows.putIfAbsent(id, new Object[]{attendee[0], attendee[1], attendee[2], DID_NOT_ATTEND});
             }
         }
-        mergeSessionAttendees(ev, rows);
         markSavedCheckIns(ev, rows);
+        mergeSessionAttendees(ev, rows);
 
         int registered = 0;
         int checkedIn = 0;
         tableModel.setRowCount(0);
         for (Object[] row : rows.values()) {
             tableModel.addRow(row);
-            if (CHECKED_IN.equals(row[3])) {
+            if (CHECKED_IN.equals(row[3]) || CHECKED_OUT.equals(row[3])) {
                 checkedIn++;
                 registered++;
             } else if (REGISTERED.equals(row[3])) {
@@ -569,9 +588,15 @@ public class ReportsGUI extends JFrame {
             }
             String id = attendee.getId().toUpperCase(Locale.ROOT);
             Object[] existing = rows.get(id);
-            boolean checkedIn = attendee.isCheckedIn() || (existing != null && CHECKED_IN.equals(existing[3]));
-            rows.put(id, new Object[]{attendee.getId(), attendee.getName(), attendee.getEmail(),
-                checkedIn ? CHECKED_IN : REGISTERED});
+            String status;
+            if (attendee.isCheckedOut()) {
+                status = CHECKED_OUT;
+            } else if (attendee.isCheckedIn() || (existing != null && CHECKED_IN.equals(existing[3]))) {
+                status = CHECKED_IN;
+            } else {
+                status = REGISTERED;
+            }
+            rows.put(id, new Object[]{attendee.getId(), attendee.getName(), attendee.getEmail(), status});
         }
     }
 
@@ -723,6 +748,8 @@ public class ReportsGUI extends JFrame {
             if (!isSelected) {
                 if (CHECKED_IN.equals(value)) {
                     label.setForeground(GREEN);
+                } else if (CHECKED_OUT.equals(value)) {
+                    label.setForeground(PRIMARY);
                 } else if (DID_NOT_ATTEND.equals(value)) {
                     label.setForeground(RED);
                 } else {
