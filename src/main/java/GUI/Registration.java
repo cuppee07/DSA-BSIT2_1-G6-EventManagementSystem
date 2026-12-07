@@ -66,6 +66,7 @@ public class Registration extends JFrame implements ActionListener {
         setSize(1000, 650);
         setLayout(null);
         setLocationRelativeTo(null);
+        setResizable(false);
         setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
 
         panel = new JPanel();

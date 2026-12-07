@@ -66,6 +66,7 @@ public class AttendeePanel extends JFrame implements ActionListener {
         setSize(1000, 650);
         setLayout(null);
         setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
+        setResizable(false);
         getContentPane().setBackground(background);
 
         // ATTENDEE DETAILS
