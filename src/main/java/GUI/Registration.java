@@ -444,6 +444,8 @@ public class Registration extends JFrame implements ActionListener {
                         JOptionPane.INFORMATION_MESSAGE
                 );
 
+                promptFeedback(attendeeName, selectedEvent);
+
                 idField.setText("");
                 nameField.setText("");
                 emailField.setText("");
@@ -547,9 +549,6 @@ public class Registration extends JFrame implements ActionListener {
                         "Registration Successful",
                         JOptionPane.INFORMATION_MESSAGE
                 );
-
-                promptFeedback(attendeeName, selectedEvent);
-
             } else {
                 registrationService.addToWaitingList(
                         selectedEvent,
@@ -567,6 +566,8 @@ public class Registration extends JFrame implements ActionListener {
                         JOptionPane.INFORMATION_MESSAGE
                 );
             }
+
+            promptFeedback(attendeeName, selectedEvent);
 
             idField.setText("");
             nameField.setText("");
@@ -589,8 +590,8 @@ public class Registration extends JFrame implements ActionListener {
     }
 
     /**
-- Counts active (non-checked-out) attendees for the given event directly from
-- AttendeeStore so checking out 1 attendee frees up 1 slot without double-counting.
+     * Counts active (non-checked-out) attendees for the given event directly from
+     * AttendeeStore so checking out 1 attendee frees up 1 slot without double-counting.
      */
     private int getEffectiveRegisteredCount(String eventLabel) {
         if (eventLabel == null) {
