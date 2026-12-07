@@ -8,6 +8,8 @@ import javax.swing.*;
 import javax.swing.border.*;
 import javax.swing.table.*;
 import java.awt.*;
+import java.awt.event.ComponentAdapter;
+import java.awt.event.ComponentEvent;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 import java.util.ArrayList;
@@ -77,7 +79,7 @@ public class ReportsGUI extends JFrame {
     private final List<EventInfo> events = new ArrayList<>();
     private final Map<String, EventInfo> manuallyAddedEvents = new LinkedHashMap<>();
     private SwingWorker<List<String[]>, Void> eventLoad;
-    private boolean selectingEvent; // stops the two dropdowns from triggering each other
+    private boolean selectingEvent; // stops the dropdowns from triggering each other
 
     private JLabel attendeeHeader; // title of the Attendee List card
     // Attendees supplied through the report API.
@@ -98,6 +100,9 @@ public class ReportsGUI extends JFrame {
     private final JLabel loadStatus = new JLabel();
 
     private JPanel reportCards;  // switches between the report views
+    private JPanel attendanceView;
+    private JPanel summaryView;
+    private JPanel feedbackView;
     private JLabel rightHeader;  // title of the right-side card
 
     public ReportsGUI() {
@@ -151,7 +156,9 @@ public class ReportsGUI extends JFrame {
 
     /** Shows the chosen report on the right side and updates its title. */
     private void showReport(String view) {
-        ((CardLayout) reportCards.getLayout()).show(reportCards, view);
+        attendanceView.setVisible(ATTENDANCE_VIEW.equals(view));
+        summaryView.setVisible(SUMMARY_VIEW.equals(view));
+        feedbackView.setVisible(FEEDBACK_VIEW.equals(view));
         rightHeader.setText(view);
         if (FEEDBACK_VIEW.equals(view)) {
             refreshFeedbackReport();
@@ -216,12 +223,25 @@ public class ReportsGUI extends JFrame {
     }
 
     private JPanel createRightSide() {
-        reportCards = new JPanel(new CardLayout());
+        reportCards = new JPanel();
+        reportCards.setLayout(null);
         reportCards.setBackground(Color.WHITE);
-        reportCards.add(createAttendanceView(), ATTENDANCE_VIEW);
-        reportCards.add(createSummaryView(), SUMMARY_VIEW);
-        reportCards.add(createFeedbackView(), FEEDBACK_VIEW);
 
+        attendanceView = createAttendanceView();
+        attendanceView.setBounds(0, 0, 622, 496);
+        attendanceView.setVisible(true);
+
+        summaryView = createSummaryView();
+        summaryView.setBounds(0, 0, 622, 496);
+        summaryView.setVisible(false);
+
+        feedbackView = createFeedbackView();
+        feedbackView.setBounds(0, 0, 622, 496);
+        feedbackView.setVisible(false);
+
+        reportCards.add(attendanceView);
+        reportCards.add(summaryView);
+        reportCards.add(feedbackView);
         reportCards.setBounds(14, 14, 622, 496);
 
         JPanel body = new JPanel();
@@ -744,9 +764,9 @@ public class ReportsGUI extends JFrame {
 
         body.setBounds(1, headerHeight + 1, 620, 460);
 
-        card.addComponentListener(new java.awt.event.ComponentAdapter() {
+        card.addComponentListener(new ComponentAdapter() {
             @Override
-            public void componentResized(java.awt.event.ComponentEvent e) {
+            public void componentResized(ComponentEvent e) {
                 int w = Math.max(0, card.getWidth() - 2);
                 int h = Math.max(0, card.getHeight() - headerHeight - 2);
                 header.setBounds(1, 1, w, headerHeight);
