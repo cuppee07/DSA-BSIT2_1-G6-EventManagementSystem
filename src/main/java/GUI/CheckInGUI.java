@@ -1,8 +1,7 @@
 package GUI;
 
-//hi
-
 import service.EventManager;
+import service.RegistrationService;
 
 import javax.swing.*;
 import javax.swing.border.*;
@@ -59,13 +58,16 @@ public class CheckInGUI extends JFrame {
 
     private DefaultTableModel tableModel;
     private JTable table;
+    private DefaultTableModel checkedOutTableModel;
+    private JTable checkedOutTable;
 
-    // shared with the Registration screen: everyone registered there shows up here
+    // Shared with the Registration screen: everyone registered there shows up here
     private final AttendeeStore store = AttendeeStore.getInstance();
+    private final RegistrationService registrationService = new RegistrationService();
     private int lastHandledRegistrationCount = 0;
-    // the attendee currently shown in the "Attendee Information" card
+    // The attendee currently shown in the "Attendee Information" card
     private Attendee currentAttendee;
-    // called whenever Registration registers someone: show them here, ready to check in
+    // Called whenever Registration registers someone: show them here, ready to check in
     private final Consumer<Attendee> onRegistered
             = a -> SwingUtilities.invokeLater(() -> handleNewRegistration(a));
 
@@ -77,35 +79,25 @@ public class CheckInGUI extends JFrame {
         setLocationRelativeTo(null);
         setResizable(false);
 
-        JPanel leftSide = createLeftSide();
-        JPanel rightSide = createRightSide();
-        int leftWidth = leftSide.getPreferredSize().width;
-        int columnGap = 16;
-
-        JPanel mainPanel = new JPanel() {
-            @Override
-            public void doLayout() {
-                Insets padding = getInsets();
-                int availableWidth = getWidth() - padding.left - padding.right;
-                int panelHeight = Math.max(0, getHeight() - padding.top - padding.bottom);
-                int rightWidth = Math.max(0, availableWidth - leftWidth - columnGap);
-
-                leftSide.setBounds(padding.left, padding.top, leftWidth, panelHeight);
-                rightSide.setBounds(padding.left + leftWidth + columnGap, padding.top,
-                        rightWidth, panelHeight);
-            }
-        };
+        JPanel mainPanel = new JPanel();
         mainPanel.setLayout(null);
         mainPanel.setBackground(WINDOW_BG);
-        mainPanel.setBorder(new EmptyBorder(14, 14, 14, 14));
+
+        JPanel leftSide = createLeftSide();
+        leftSide.setBounds(14, 14, 420, 582);
+
+        JPanel rightSide = createRightSide();
+        rightSide.setBounds(450, 14, 522, 582);
+
         mainPanel.add(leftSide);
         mainPanel.add(rightSide);
         setContentPane(mainPanel);
 
         wireEvents();
         refreshCheckedInTable();
+        refreshCheckedOutTable();
 
-        // opened after registering? show the first waiting attendee, ready to check in
+        // Opened after registering? Show the first waiting attendee, ready to check in
         Attendee next = store.getNextNotCheckedIn();
         if (next != null) {
             showAttendee(next);
@@ -123,13 +115,14 @@ public class CheckInGUI extends JFrame {
         cancelBtn.addActionListener(e -> clearForm());
         backBtn.addActionListener(e -> goBack());
 
-        // clicking a row in the checked-in table loads that attendee for easy check-out
+        // Clicking a row in the checked-in table loads that attendee for easy check-out
         table.getSelectionModel().addListSelectionListener(e -> {
             if (e.getValueIsAdjusting()) {
                 return;
             }
             int row = table.getSelectedRow();
             if (row >= 0) {
+                checkedOutTable.clearSelection();
                 String id = String.valueOf(tableModel.getValueAt(row, 0));
                 String event = String.valueOf(tableModel.getValueAt(row, 3));
                 for (Attendee a : store.getCheckedIn()) {
@@ -141,7 +134,26 @@ public class CheckInGUI extends JFrame {
             }
         });
 
-        // live updates from the Registration screen
+        // Clicking a row in the checked-out table shows that attendee's details
+        checkedOutTable.getSelectionModel().addListSelectionListener(e -> {
+            if (e.getValueIsAdjusting()) {
+                return;
+            }
+            int row = checkedOutTable.getSelectedRow();
+            if (row >= 0) {
+                table.clearSelection();
+                String id = String.valueOf(checkedOutTableModel.getValueAt(row, 0));
+                String event = String.valueOf(checkedOutTableModel.getValueAt(row, 3));
+                for (Attendee a : store.getCheckedOut()) {
+                    if (a.getId().equals(id) && a.getEvent().equals(event)) {
+                        showAttendee(a);
+                        break;
+                    }
+                }
+            }
+        });
+
+        // Live updates from the Registration screen
         store.addRegistrationListener(onRegistered);
         addWindowListener(new WindowAdapter() {
             @Override
@@ -154,6 +166,7 @@ public class CheckInGUI extends JFrame {
             public void windowActivated(WindowEvent e) {
                 store.addRegistrationListener(onRegistered);
                 refreshCheckedInTable();
+                refreshCheckedOutTable();
                 syncLatestRegistration();
             }
 
@@ -167,11 +180,12 @@ public class CheckInGUI extends JFrame {
             public void componentShown(ComponentEvent e) {
                 store.addRegistrationListener(onRegistered);
                 refreshCheckedInTable();
+                refreshCheckedOutTable();
                 syncLatestRegistration();
             }
         });
 
-        // hint changes with the "Search by" choice
+        // Hint changes with the "Search by" choice
         searchByCombo.addActionListener(e -> {
             String by = String.valueOf(searchByCombo.getSelectedItem());
             searchField.setHint("Enter " + by.toLowerCase() + "...");
@@ -221,13 +235,12 @@ public class CheckInGUI extends JFrame {
         if (results.size() == 1) {
             chosen = results.get(0);
         } else {
-            // several matches (e.g. two "Maria") -> let the user pick
             Object pick = JOptionPane.showInputDialog(this,
                     "More than one match. Choose one:", "Multiple Results",
                     JOptionPane.QUESTION_MESSAGE, null,
                     results.toArray(), results.get(0));
             if (pick == null) {
-                return; // cancelled
+                return;
             }
             chosen = (Attendee) pick;
         }
@@ -243,8 +256,15 @@ public class CheckInGUI extends JFrame {
                 chosen.getName() + " is on the list." + statusMsg,
                 "Attendee Found", JOptionPane.INFORMATION_MESSAGE);
 
-        // if currently checked in, highlight them in the right-side table
-        if (chosen.isCheckedIn() && !chosen.isCheckedOut()) {
+        if (chosen.isCheckedOut()) {
+            for (int row = 0; row < checkedOutTableModel.getRowCount(); row++) {
+                if (chosen.getId().equals(checkedOutTableModel.getValueAt(row, 0))
+                        && chosen.getEvent().equals(checkedOutTableModel.getValueAt(row, 3))) {
+                    checkedOutTable.setRowSelectionInterval(row, row);
+                    break;
+                }
+            }
+        } else if (chosen.isCheckedIn()) {
             for (int row = 0; row < tableModel.getRowCount(); row++) {
                 if (chosen.getId().equals(tableModel.getValueAt(row, 0))
                         && chosen.getEvent().equals(tableModel.getValueAt(row, 3))) {
@@ -289,6 +309,7 @@ public class CheckInGUI extends JFrame {
                     store.recordCheckIn(attendee, get().format(CHECK_IN_TIME));
                     if (isDisplayable()) {
                         refreshCheckedInTable();
+                        refreshCheckedOutTable();
                         if (currentAttendee == attendee) {
                             showAttendee(attendee);
                         }
@@ -334,12 +355,22 @@ public class CheckInGUI extends JFrame {
             return;
         }
 
-        // TODO: Call EventManager here if you add a database check-out method later
-        store.checkOut(attendee);
+        if (!store.checkOut(attendee)) {
+            return;
+        }
+
+        String outTime = attendee.getCheckOutTime();
+        boolean dbUpdated = registrationService.checkOutRegistration(attendee.getId());
+        if (!dbUpdated) {
+            System.out.println("Note: No matching registration_id in MySQL registrations table for ID: "
+                    + attendee.getId() + " (UI check-out still recorded at " + outTime + ").");
+        }
+
         refreshCheckedInTable();
+        refreshCheckedOutTable();
         showAttendee(attendee);
         JOptionPane.showMessageDialog(this,
-                attendee.getName() + " checked out at " + attendee.getCheckOutTime() + ".",
+                attendee.getName() + " checked out at " + outTime + ".",
                 "Check-out Successful", JOptionPane.INFORMATION_MESSAGE);
     }
 
@@ -363,12 +394,14 @@ public class CheckInGUI extends JFrame {
             statusValue.setForeground(HINT);
             table.clearSelection();
         } else if (a.isCheckedIn()) {
-            statusValue.setText("Checked In");
+            statusValue.setText("Checked In (" + a.getCheckInTime() + ")");
             statusValue.setForeground(GREEN);
+            checkedOutTable.clearSelection();
         } else {
             statusValue.setText("Not Checked In");
             statusValue.setForeground(RED);
             table.clearSelection();
+            checkedOutTable.clearSelection();
         }
         Container parent = idValue.getParent();
         if (parent != null) {
@@ -380,7 +413,7 @@ public class CheckInGUI extends JFrame {
     /** Closes this screen and goes back to the Dashboard. */
     private void goBack() {
         dispose();
-        new Dashboard(); // Dashboard shows itself in its constructor
+        new Dashboard();
     }
 
     private void clearForm() {
@@ -393,9 +426,10 @@ public class CheckInGUI extends JFrame {
         statusValue.setText("-");
         statusValue.setForeground(TEXT);
         table.clearSelection();
+        checkedOutTable.clearSelection();
     }
 
-    /** Rebuilds the right-side table from the shared data. */
+    /** Rebuilds the checked-in table from the shared data. */
     private void refreshCheckedInTable() {
         tableModel.setRowCount(0);
         for (Attendee a : store.getCheckedIn()) {
@@ -403,78 +437,70 @@ public class CheckInGUI extends JFrame {
         }
     }
 
+    /** Rebuilds the checked-out table from the shared data. */
+    private void refreshCheckedOutTable() {
+        if (checkedOutTableModel == null) {
+            return;
+        }
+        checkedOutTableModel.setRowCount(0);
+        for (Attendee a : store.getCheckedOut()) {
+            checkedOutTableModel.addRow(new Object[]{a.getId(), a.getName(), a.getCheckOutTime(), a.getEvent()});
+        }
+    }
+
     private JPanel createLeftSide() {
-        JPanel content = new JPanel();
-        content.setLayout(new BoxLayout(content, BoxLayout.Y_AXIS));
-        content.setBackground(Color.WHITE);
-        content.setBorder(new EmptyBorder(12, 12, 12, 12));
-        content.add(createSearchPanel());
-        content.add(Box.createVerticalStrut(14));
-        content.add(createInfoCard());
+        JPanel body = new JPanel();
+        body.setLayout(null);
+        body.setBackground(Color.WHITE);
 
-        JPanel wrapper = new JPanel(new BorderLayout());
-        wrapper.setBackground(Color.WHITE);
-        wrapper.add(content, BorderLayout.NORTH);
+        JPanel searchPanel = createSearchPanel();
+        searchPanel.setBounds(12, 12, 396, 122);
+        body.add(searchPanel);
 
-        backBtn.setPreferredSize(new Dimension(110, 38));
-        JPanel bottomRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
-        bottomRow.setBackground(Color.WHITE);
-        bottomRow.setBorder(new EmptyBorder(0, 12, 12, 12));
-        bottomRow.add(backBtn);
-        wrapper.add(bottomRow, BorderLayout.SOUTH);
+        JPanel infoCard = createInfoCard();
+        infoCard.setBounds(12, 144, 396, 316);
+        body.add(infoCard);
 
-        JPanel card = createCard("Check-in Attendee", wrapper, BOLD, 10);
-        card.setPreferredSize(new Dimension(430, 0));
-        return card;
+        backBtn.setBounds(12, 492, 110, 38);
+        body.add(backBtn);
+
+        return createCard("Check-in Attendee", body, BOLD, 38);
     }
 
     private JPanel createSearchPanel() {
-        JPanel panel = new JPanel(new GridBagLayout());
+        JPanel panel = new JPanel();
+        panel.setLayout(null);
         panel.setBackground(Color.WHITE);
-        panel.setAlignmentX(Component.LEFT_ALIGNMENT);
-
-        GridBagConstraints gbc = new GridBagConstraints();
-        gbc.insets = new Insets(4, 4, 4, 4);
-        gbc.fill = GridBagConstraints.HORIZONTAL;
 
         JLabel searchByLabel = new JLabel("Search by:");
         searchByLabel.setFont(NORMAL);
         searchByLabel.setForeground(TEXT);
-        gbc.gridx = 0;
-        gbc.gridy = 0;
-        gbc.weightx = 0;
-        panel.add(searchByLabel, gbc);
+        searchByLabel.setBounds(4, 6, 85, 28);
+        panel.add(searchByLabel);
 
         searchByCombo.setFont(NORMAL);
         searchByCombo.setBackground(Color.WHITE);
-        gbc.gridx = 1;
-        gbc.weightx = 1;
-        panel.add(searchByCombo, gbc);
+        searchByCombo.setBounds(95, 6, 297, 28);
+        panel.add(searchByCombo);
 
         searchField.setFont(NORMAL);
         searchField.setForeground(TEXT);
         searchField.setBorder(new CompoundBorder(
                 new LineBorder(BORDER, 1, true),
-                new EmptyBorder(8, 8, 8, 8)));
-        gbc.gridx = 0;
-        gbc.gridy = 1;
-        gbc.gridwidth = 2;
-        panel.add(searchField, gbc);
+                new EmptyBorder(4, 8, 4, 8)));
+        searchField.setBounds(4, 42, 388, 34);
+        panel.add(searchField);
 
-        searchBtn.setPreferredSize(new Dimension(175, 38));
-        gbc.gridy = 2;
-        gbc.weightx = 0;
-        gbc.fill = GridBagConstraints.NONE;
-        gbc.anchor = GridBagConstraints.EAST;
-        panel.add(searchBtn, gbc);
+        searchBtn.setBounds(217, 82, 175, 36);
+        panel.add(searchBtn);
 
         return panel;
     }
 
     private JPanel createInfoCard() {
-        JPanel body = new JPanel(new GridBagLayout());
+        JPanel body = new JPanel();
+        body.setLayout(null);
         body.setBackground(Color.WHITE);
-        body.setBorder(new EmptyBorder(14, 14, 14, 14));
 
         addInfoRow(body, 0, "ID:", idValue);
         addInfoRow(body, 1, "Name:", nameValue);
@@ -482,107 +508,140 @@ public class CheckInGUI extends JFrame {
         addInfoRow(body, 3, "Event:", eventValue);
         addInfoRow(body, 4, "Status:", statusValue);
 
-        checkInBtn.setPreferredSize(new Dimension(0, 42));
-        checkOutBtn.setPreferredSize(new Dimension(0, 42));
-        cancelBtn.setPreferredSize(new Dimension(0, 42));
+        checkInBtn.setBounds(12, 212, 116, 40);
+        checkOutBtn.setBounds(138, 212, 116, 40);
+        cancelBtn.setBounds(264, 212, 118, 40);
 
-        JPanel buttonRow = new JPanel(new GridLayout(1, 3, 10, 0));
-        buttonRow.setBackground(Color.WHITE);
-        buttonRow.add(checkInBtn);
-        buttonRow.add(checkOutBtn);
-        buttonRow.add(cancelBtn);
+        body.add(checkInBtn);
+        body.add(checkOutBtn);
+        body.add(cancelBtn);
 
-        GridBagConstraints gbc = new GridBagConstraints();
-        gbc.gridx = 0;
-        gbc.gridy = 5;
-        gbc.gridwidth = 2;
-        gbc.weightx = 1;
-        gbc.fill = GridBagConstraints.HORIZONTAL;
-        gbc.insets = new Insets(18, 4, 4, 4);
-        body.add(buttonRow, gbc);
-
-        return createCard("Attendee Information", body, BOLD, 10);
+        return createCard("Attendee Information", body, BOLD, 34);
     }
 
     private void addInfoRow(JPanel panel, int row, String labelText, JLabel valueLabel) {
-        GridBagConstraints gbc = new GridBagConstraints();
-        gbc.insets = new Insets(6, 4, 6, 4);
-        gbc.anchor = GridBagConstraints.WEST;
+        int y = 14 + (row * 36);
 
         JLabel label = new JLabel(labelText);
         label.setFont(NORMAL);
         label.setForeground(TEXT);
-        label.setPreferredSize(new Dimension(70, 20));
-        gbc.gridx = 0;
-        gbc.gridy = row;
-        panel.add(label, gbc);
+        label.setBounds(14, y, 70, 24);
+        panel.add(label);
 
         valueLabel.setFont(NORMAL);
         if (valueLabel != statusValue) {
             valueLabel.setForeground(TEXT);
         }
-        gbc.gridx = 1;
-        gbc.weightx = 1;
-        gbc.fill = GridBagConstraints.HORIZONTAL;
-        panel.add(valueLabel, gbc);
+        valueLabel.setBounds(90, y, 290, 24);
+        panel.add(valueLabel);
+    }
+
+    private JTable buildAttendeeTable(DefaultTableModel model) {
+        JTable t = new JTable(model);
+        t.setFont(NORMAL);
+        t.setForeground(TEXT);
+        t.setRowHeight(32);
+        t.setGridColor(GRID);
+        t.setSelectionBackground(CARD_HEADER);
+        t.setSelectionForeground(TEXT);
+        t.setFillsViewportHeight(true);
+        t.setIntercellSpacing(new Dimension(0, 1));
+        t.getColumnModel().getColumn(0).setPreferredWidth(75);
+        t.getColumnModel().getColumn(1).setPreferredWidth(155);
+        t.getColumnModel().getColumn(2).setPreferredWidth(105);
+        t.getColumnModel().getColumn(3).setPreferredWidth(190);
+
+        DefaultTableCellRenderer cellRenderer = new DefaultTableCellRenderer();
+        cellRenderer.setBorder(new EmptyBorder(0, 12, 0, 0));
+        t.setDefaultRenderer(Object.class, cellRenderer);
+
+        JTableHeader header = t.getTableHeader();
+        header.setReorderingAllowed(false);
+        header.setPreferredSize(new Dimension(0, 34));
+        header.setDefaultRenderer(new HeaderRenderer());
+        return t;
     }
 
     private JPanel createRightSide() {
+        JPanel rightContainer = new JPanel();
+        rightContainer.setLayout(null);
+        rightContainer.setOpaque(false);
+
         tableModel = new DefaultTableModel(new String[]{"ID", "Name", "Time", "Event"}, 0) {
             @Override
             public boolean isCellEditable(int row, int column) {
                 return false;
             }
         };
+        table = buildAttendeeTable(tableModel);
 
-        table = new JTable(tableModel);
-        table.setFont(NORMAL);
-        table.setForeground(TEXT);
-        table.setRowHeight(36);
-        table.setGridColor(GRID);
-        table.setSelectionBackground(CARD_HEADER);
-        table.setSelectionForeground(TEXT);
-        table.setFillsViewportHeight(true);
-        table.setIntercellSpacing(new Dimension(0, 1));
-        table.getColumnModel().getColumn(0).setPreferredWidth(80);
-        table.getColumnModel().getColumn(1).setPreferredWidth(160);
-        table.getColumnModel().getColumn(2).setPreferredWidth(100);
-        table.getColumnModel().getColumn(3).setPreferredWidth(195);
+        JScrollPane checkedInScroll = new JScrollPane(table);
+        checkedInScroll.setBorder(new LineBorder(BORDER, 1, true));
+        checkedInScroll.getViewport().setBackground(Color.WHITE);
+        checkedInScroll.setBounds(8, 8, 504, 198);
 
-        DefaultTableCellRenderer cellRenderer = new DefaultTableCellRenderer();
-        cellRenderer.setBorder(new EmptyBorder(0, 12, 0, 0));
-        table.setDefaultRenderer(Object.class, cellRenderer);
+        JPanel checkedInBody = new JPanel();
+        checkedInBody.setLayout(null);
+        checkedInBody.setBackground(Color.WHITE);
+        checkedInBody.add(checkedInScroll);
 
-        JTableHeader header = table.getTableHeader();
-        header.setReorderingAllowed(false);
-        header.setPreferredSize(new Dimension(0, 36));
-        header.setDefaultRenderer(new HeaderRenderer());
+        JPanel checkedInCard = createCard("Checked-in Attendees", checkedInBody, BIG, 44);
+        checkedInCard.setBounds(0, 0, 522, 285);
 
-        JScrollPane scrollPane = new JScrollPane(table);
-        scrollPane.setBorder(new LineBorder(BORDER, 1, true));
-        scrollPane.getViewport().setBackground(Color.WHITE);
+        checkedOutTableModel = new DefaultTableModel(new String[]{"ID", "Name", "Out Time", "Event"}, 0) {
+            @Override
+            public boolean isCellEditable(int row, int column) {
+                return false;
+            }
+        };
+        checkedOutTable = buildAttendeeTable(checkedOutTableModel);
 
-        JPanel body = new JPanel(new BorderLayout());
-        body.setBackground(Color.WHITE);
-        body.setBorder(new EmptyBorder(10, 10, 14, 10));
-        body.add(scrollPane, BorderLayout.CENTER);
+        JScrollPane checkedOutScroll = new JScrollPane(checkedOutTable);
+        checkedOutScroll.setBorder(new LineBorder(BORDER, 1, true));
+        checkedOutScroll.getViewport().setBackground(Color.WHITE);
+        checkedOutScroll.setBounds(8, 8, 504, 198);
 
-        return createCard("Checked-in Attendees", body, BIG, 18);
+        JPanel checkedOutBody = new JPanel();
+        checkedOutBody.setLayout(null);
+        checkedOutBody.setBackground(Color.WHITE);
+        checkedOutBody.add(checkedOutScroll);
+
+        JPanel checkedOutCard = createCard("Checked-out Attendees", checkedOutBody, BIG, 44);
+        checkedOutCard.setBounds(0, 297, 522, 285);
+
+        rightContainer.add(checkedInCard);
+        rightContainer.add(checkedOutCard);
+        return rightContainer;
     }
 
-    private JPanel createCard(String title, JComponent body, Font titleFont, int headerPadding) {
+    private JPanel createCard(String title, JPanel body, Font titleFont, int headerHeight) {
+        JPanel card = new JPanel();
+        card.setLayout(null);
+        card.setBorder(new LineBorder(BORDER, 1));
+        card.setBackground(Color.WHITE);
+
         JLabel header = new JLabel(title);
         header.setFont(titleFont);
         header.setForeground(TITLE);
         header.setOpaque(true);
         header.setBackground(CARD_HEADER);
-        header.setBorder(new EmptyBorder(headerPadding, 12, headerPadding, 12));
+        header.setBorder(new EmptyBorder(0, 12, 0, 12));
+        header.setBounds(1, 1, 520, headerHeight);
 
-        JPanel card = new JPanel(new BorderLayout());
-        card.setBorder(new LineBorder(BORDER, 1));
-        card.setAlignmentX(Component.LEFT_ALIGNMENT);
-        card.add(header, BorderLayout.NORTH);
-        card.add(body, BorderLayout.CENTER);
+        body.setBounds(1, headerHeight + 1, 520, 500);
+
+        card.addComponentListener(new ComponentAdapter() {
+            @Override
+            public void componentResized(ComponentEvent e) {
+                int w = Math.max(0, card.getWidth() - 2);
+                int h = Math.max(0, card.getHeight() - headerHeight - 2);
+                header.setBounds(1, 1, w, headerHeight);
+                body.setBounds(1, headerHeight + 1, w, h);
+            }
+        });
+
+        card.add(header);
+        card.add(body);
         return card;
     }
 
@@ -642,6 +701,14 @@ public class CheckInGUI extends JFrame {
         return tableModel;
     }
 
+    public JTable getCheckedOutTable() {
+        return checkedOutTable;
+    }
+
+    public DefaultTableModel getCheckedOutTableModel() {
+        return checkedOutTableModel;
+    }
+
     /**
      * Shared list of registered attendees. Registration adds people here,
      * and this screen reads from it, so anyone registered can be checked in.
@@ -656,10 +723,54 @@ public class CheckInGUI extends JFrame {
 
         private final List<Attendee> attendees = new ArrayList<>();
         private final List<Attendee> checkedIn = new ArrayList<>();
+        private final List<Attendee> checkedOut = new ArrayList<>();
         private final List<Consumer<Attendee>> listeners = new ArrayList<>();
         private int registrationCount = 0;
+        private boolean loadedFromDatabase = false;
 
         private AttendeeStore() {
+            loadFromDatabaseOnce();
+        }
+
+        public synchronized void loadFromDatabaseOnce() {
+            if (loadedFromDatabase) {
+                return;
+            }
+            loadedFromDatabase = true;
+
+            RegistrationService service = new RegistrationService();
+            for (RegistrationService.PersistedAttendee p : service.loadPersistedAttendeesForStore()) {
+                boolean alreadyExists = false;
+                for (Attendee existing : attendees) {
+                    if (existing.getId().equalsIgnoreCase(p.getId())
+                            && existing.getEvent().equalsIgnoreCase(p.getEvent())) {
+                        alreadyExists = true;
+                        break;
+                    }
+                }
+                if (alreadyExists) {
+                    continue;
+                }
+
+                Attendee a = new Attendee(p.getId(), p.getName(), p.getEmail(), p.getEvent());
+                if (p.getCheckInTime() != null) {
+                    a.setCheckInTime(p.getCheckInTime());
+                }
+                if ("Checked-Out".equalsIgnoreCase(p.getStatus())) {
+                    a.setCheckOutTime(p.getCheckOutTime() != null ? p.getCheckOutTime() : "Checked Out");
+                    if (!checkedOut.contains(a)) {
+                        checkedOut.add(a);
+                    }
+                } else if ("Checked-In".equalsIgnoreCase(p.getStatus())) {
+                    if (a.getCheckInTime() == null) {
+                        a.setCheckInTime(LocalTime.now().format(CHECK_IN_TIME));
+                    }
+                    if (!checkedIn.contains(a)) {
+                        checkedIn.add(a);
+                    }
+                }
+                attendees.add(a);
+            }
         }
 
         /** Called by Registration when someone gets a slot in an event. */
@@ -667,7 +778,6 @@ public class CheckInGUI extends JFrame {
             Attendee a = new Attendee(id, name, email, event);
             attendees.add(a);
             registrationCount++;
-            // tell any open Check-in screen, so the new attendee shows up right away
             for (Consumer<Attendee> l : new ArrayList<>(listeners)) {
                 l.accept(a);
             }
@@ -748,7 +858,7 @@ public class CheckInGUI extends JFrame {
             a.setCheckInTime(time);
         }
 
-        /** Marks a checked-in attendee as checked out and removes them from the active list. */
+        /** Marks a checked-in attendee as checked out and moves them to the checked-out list. */
         public boolean checkOut(Attendee a) {
             if (!a.isCheckedIn() || a.isCheckedOut()) {
                 return false;
@@ -760,6 +870,9 @@ public class CheckInGUI extends JFrame {
         private void recordCheckOut(Attendee a, String time) {
             a.setCheckOutTime(time);
             checkedIn.remove(a);
+            if (!checkedOut.contains(a)) {
+                checkedOut.add(a);
+            }
         }
 
         public List<Attendee> getAll() {
@@ -768,6 +881,10 @@ public class CheckInGUI extends JFrame {
 
         public List<Attendee> getCheckedIn() {
             return new ArrayList<>(checkedIn);
+        }
+
+        public List<Attendee> getCheckedOut() {
+            return new ArrayList<>(checkedOut);
         }
     }
 
@@ -778,8 +895,8 @@ public class CheckInGUI extends JFrame {
         private final String name;
         private final String email;
         private final String event;
-        private String checkInTime; // null = not checked in yet
-        private String checkOutTime; // null = not checked out yet
+        private String checkInTime;
+        private String checkOutTime;
 
         Attendee(String id, String name, String email, String event) {
             this.id = id;
@@ -829,7 +946,7 @@ public class CheckInGUI extends JFrame {
         }
 
         @Override
-        public String toString() { // shown in the "Multiple Results" dialog
+        public String toString() {
             return name + " (" + id + ")";
         }
     }
@@ -904,24 +1021,18 @@ public class CheckInGUI extends JFrame {
             Graphics2D g2 = (Graphics2D) g.create();
             g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
 
-            Color color;
-            if (primary) {
-                color = getModel().isRollover() ? PRIMARY_HOVER : PRIMARY;
-            } else {
-                color = getModel().isRollover() ? SECONDARY_HOVER : SECONDARY;
-            }
-            if (getModel().isPressed()) {
-                color = color.darker();
+            Color base = primary ? PRIMARY : SECONDARY;
+            Color hover = primary ? PRIMARY_HOVER : SECONDARY_HOVER;
+            if (!isEnabled()) {
+                base = base.darker();
+            } else if (getModel().isRollover()) {
+                base = hover;
             }
 
-            g2.setColor(color);
+            g2.setColor(base);
             g2.fillRoundRect(0, 0, getWidth(), getHeight(), 10, 10);
-
-            if (!primary) {
-                g2.setColor(BORDER);
-                g2.drawRoundRect(0, 0, getWidth() - 1, getHeight() - 1, 10, 10);
-            }
             g2.dispose();
+
             super.paintComponent(g);
         }
     }

@@ -9,24 +9,26 @@ import java.sql.DriverManager;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Timestamp;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.LinkedList;
 import java.util.List;
+
 /**
  *
  * @author Rowena
  */
 public class RegistrationService {
-    
+
     private final String URL =
             "jdbc:mysql://localhost:3306/event_db";
 
     private final String USER = "root";
 
     private final String PASSWORD = "*Cuppee07*";
-    
-    
-     public static class RegistrationRecord {
+
+    public static class RegistrationRecord {
         private final String registrationId;
         private final String attendeeName;
         private final String eventName;
@@ -53,6 +55,55 @@ public class RegistrationService {
 
         public String getStatus() {
             return status;
+        }
+    }
+
+    public static class PersistedAttendee {
+        private final String id;
+        private final String name;
+        private final String email;
+        private final String event;
+        private final String status;
+        private final String checkInTime;
+        private final String checkOutTime;
+
+        public PersistedAttendee(String id, String name, String email, String event,
+                                 String status, String checkInTime, String checkOutTime) {
+            this.id = id;
+            this.name = name;
+            this.email = email;
+            this.event = event;
+            this.status = status;
+            this.checkInTime = checkInTime;
+            this.checkOutTime = checkOutTime;
+        }
+
+        public String getId() {
+            return id;
+        }
+
+        public String getName() {
+            return name;
+        }
+
+        public String getEmail() {
+            return email;
+        }
+
+        public String getEvent() {
+            return event;
+        }
+
+        public String getStatus() {
+            return status;
+        }
+
+        public String getCheckInTime() {
+            return checkInTime;
+        }
+
+        public String getCheckOutTime() {
+            return checkOutTime;
         }
     }
 
@@ -103,22 +154,140 @@ public class RegistrationService {
             return true; // Already checked in
         }
 
-        boolean saved = saveConfirmedToDatabase(current);
-        if (!saved) {
-            return false;
-        }
-
-        registrations.set(index, new RegistrationRecord(
+        RegistrationRecord updated = new RegistrationRecord(
                 current.getRegistrationId(),
                 current.getAttendeeName(),
                 current.getEventName(),
                 "Checked-In"
-        ));
+        );
+
+        boolean saved = saveStatusToDatabase(updated);
+        if (!saved) {
+            return false;
+        }
+
+        registrations.set(index, updated);
         return true;
     }
 
     /**
-     * Updates an existing registration record (and syncs to DB if already Checked-In).
+     * Checks out an attendee, updates status to "Checked-Out" and checked_out_at
+     * to CURRENT_TIMESTAMP in MySQL, and updates memory.
+     */
+    public boolean checkOutRegistration(String registrationId) {
+        if (isBlank(registrationId)) {
+            return false;
+        }
+
+        String cleanId = registrationId.trim();
+        int index = findIndexById(cleanId);
+
+        String attendeeName = "";
+        String eventName = "";
+        if (index != -1) {
+            RegistrationRecord current = registrations.get(index);
+            attendeeName = current.getAttendeeName() == null ? "" : current.getAttendeeName().trim();
+            eventName = current.getEventName() == null ? "" : current.getEventName().trim();
+        } else {
+            for (GUI.CheckInGUI.Attendee a : GUI.CheckInGUI.AttendeeStore.getInstance().getAll()) {
+                if (a.getId() != null && a.getId().trim().equalsIgnoreCase(cleanId)) {
+                    attendeeName = a.getName() == null ? "" : a.getName().trim();
+                    eventName = a.getEvent() == null ? "" : a.getEvent().trim();
+                    break;
+                }
+            }
+        }
+
+        String sql = "UPDATE registrations "
+                   + "SET status = 'Checked-Out', checked_out_at = CURRENT_TIMESTAMP "
+                   + "WHERE attendee_id = ? OR registration_id = ? "
+                   + "OR (attendee_name = ? AND event_name = ?)";
+
+        try (Connection conn = getConnection();
+             PreparedStatement stmt = conn.prepareStatement(sql)) {
+
+            stmt.setString(1, cleanId);
+            stmt.setString(2, cleanId);
+            stmt.setString(3, attendeeName);
+            stmt.setString(4, eventName);
+
+            int rowsUpdated = stmt.executeUpdate();
+            if (rowsUpdated > 0) {
+                RegistrationRecord updatedRecord = new RegistrationRecord(
+                        cleanId, attendeeName, eventName, "Checked-Out");
+                if (index != -1) {
+                    registrations.set(index, updatedRecord);
+                } else {
+                    registrations.add(updatedRecord);
+                }
+                return true;
+            }
+            return false;
+
+        } catch (SQLException e) {
+            e.printStackTrace();
+            return false;
+        }
+    }
+
+    /**
+     * Loads persisted Checked-In and Checked-Out attendees from MySQL so tables
+     * and re-registration checks stay intact across restarts.
+     */
+    public List<PersistedAttendee> loadPersistedAttendeesForStore() {
+        List<PersistedAttendee> result = new ArrayList<>();
+        DateTimeFormatter timeFmt = DateTimeFormatter.ofPattern("hh:mm a");
+
+        String sql = "SELECT r.attendee_id, r.registration_id, r.attendee_name, r.event_name, "
+                   + "r.status, r.checked_in_at, r.checked_out_at, a.email "
+                   + "FROM registrations r "
+                   + "LEFT JOIN attendees a ON r.attendee_id = a.attendee_id "
+                   + "WHERE r.status IN ('Checked-In', 'Checked-Out') "
+                   + "ORDER BY r.checked_in_at ASC";
+
+        try (Connection conn = getConnection();
+             PreparedStatement stmt = conn.prepareStatement(sql);
+             ResultSet rs = stmt.executeQuery()) {
+
+            while (rs.next()) {
+                String attId = rs.getString("attendee_id");
+                String id = (attId != null && !attId.trim().isEmpty())
+                        ? attId.trim()
+                        : rs.getString("registration_id");
+                String name = rs.getString("attendee_name");
+                String email = rs.getString("email");
+                String event = rs.getString("event_name");
+                String status = rs.getString("status");
+
+                Timestamp inTs = rs.getTimestamp("checked_in_at");
+                Timestamp outTs = rs.getTimestamp("checked_out_at");
+
+                String checkInFormatted = (inTs != null)
+                        ? inTs.toLocalDateTime().toLocalTime().format(timeFmt)
+                        : null;
+                String checkOutFormatted = (outTs != null || "Checked-Out".equalsIgnoreCase(status))
+                        ? (outTs != null ? outTs.toLocalDateTime().toLocalTime().format(timeFmt) : "Earlier")
+                        : null;
+
+                result.add(new PersistedAttendee(
+                        id != null ? id : "",
+                        name != null ? name : "",
+                        email != null ? email : "",
+                        event != null ? event : "",
+                        status != null ? status : "",
+                        checkInFormatted,
+                        checkOutFormatted
+                ));
+            }
+
+        } catch (SQLException e) {
+            e.printStackTrace();
+        }
+        return result;
+    }
+
+    /**
+     * Updates an existing registration record (and syncs to DB if Checked-In or Checked-Out).
      */
     public boolean updateRegistration(int index, String registrationId, String attendeeName, String eventName, String status) {
         if (index < 0 || index >= registrations.size()) {
@@ -141,8 +310,9 @@ public class RegistrationService {
                 status.trim()
         );
 
-        if ("Checked-In".equalsIgnoreCase(updated.getStatus())) {
-            if (!saveConfirmedToDatabase(updated)) {
+        if ("Checked-In".equalsIgnoreCase(updated.getStatus())
+                || "Checked-Out".equalsIgnoreCase(updated.getStatus())) {
+            if (!saveStatusToDatabase(updated)) {
                 return false;
             }
         }
@@ -152,7 +322,7 @@ public class RegistrationService {
     }
 
     /**
-     * Deletes a registration from memory (and from DB if it was already Checked-In).
+     * Deletes a registration from memory (and from DB if it was persisted).
      */
     public boolean deleteRegistration(int index) {
         if (index < 0 || index >= registrations.size()) {
@@ -160,7 +330,8 @@ public class RegistrationService {
         }
 
         RegistrationRecord target = registrations.get(index);
-        if ("Checked-In".equalsIgnoreCase(target.getStatus())) {
+        if ("Checked-In".equalsIgnoreCase(target.getStatus())
+                || "Checked-Out".equalsIgnoreCase(target.getStatus())) {
             deleteFromDatabase(target.getRegistrationId());
         }
 
@@ -192,6 +363,40 @@ public class RegistrationService {
             }
         }
         return checkedIn;
+    }
+
+    /**
+     * Returns only checked-out attendees.
+     */
+    public List<RegistrationRecord> getCheckedOutRegistrations() {
+        List<RegistrationRecord> checkedOut = new ArrayList<>();
+        for (RegistrationRecord record : registrations) {
+            if ("Checked-Out".equalsIgnoreCase(record.getStatus())) {
+                checkedOut.add(record);
+            }
+        }
+        return checkedOut;
+    }
+
+    /**
+     * Counts registrations currently occupying a slot for an event (excludes "Checked-Out").
+     */
+    public int getActiveRegisteredCount(String eventNameOrId) {
+        if (isBlank(eventNameOrId)) {
+            return 0;
+        }
+        String target = eventNameOrId.trim().toLowerCase();
+        int count = 0;
+        for (RegistrationRecord record : registrations) {
+            if ("Checked-Out".equalsIgnoreCase(record.getStatus())) {
+                continue;
+            }
+            String ev = record.getEventName() == null ? "" : record.getEventName().trim().toLowerCase();
+            if (ev.equals(target) || ev.endsWith("(" + target + ")")) {
+                count++;
+            }
+        }
+        return count;
     }
 
     /**
@@ -235,7 +440,7 @@ public class RegistrationService {
         return DriverManager.getConnection(URL, USER, PASSWORD);
     }
 
-    private boolean saveConfirmedToDatabase(RegistrationRecord record) {
+    private boolean saveStatusToDatabase(RegistrationRecord record) {
         String sql = "INSERT INTO registrations (registration_id, attendee_name, event_name, status) "
                    + "VALUES (?, ?, ?, ?) "
                    + "ON DUPLICATE KEY UPDATE "
@@ -249,7 +454,7 @@ public class RegistrationService {
             stmt.setString(1, record.getRegistrationId());
             stmt.setString(2, record.getAttendeeName());
             stmt.setString(3, record.getEventName());
-            stmt.setString(4, "Checked-In");
+            stmt.setString(4, record.getStatus());
 
             stmt.executeUpdate();
             return true;
@@ -297,8 +502,67 @@ public class RegistrationService {
             e.printStackTrace();
         }
     }
-    
-public static class WaitingListEntry {
+
+    // --- Feedback Methods ---
+
+    public boolean submitFeedback(String attendeeName, String eventName, int rating, String comments) {
+        if (isBlank(attendeeName) || isBlank(eventName) || rating < 1 || rating > 5) {
+            return false;
+        }
+
+        String sql = "INSERT INTO feedback (attendee_name, event_name, rating, comments) VALUES (?, ?, ?, ?)";
+        try (Connection conn = getConnection();
+             PreparedStatement stmt = conn.prepareStatement(sql)) {
+
+            stmt.setString(1, attendeeName.trim());
+            stmt.setString(2, eventName.trim());
+            stmt.setInt(3, rating);
+            stmt.setString(4, comments == null ? "" : comments.trim());
+            return stmt.executeUpdate() > 0;
+
+        } catch (SQLException e) {
+            e.printStackTrace();
+            return false;
+        }
+    }
+
+    public List<Object[]> getFeedbackRows(String eventFilter) {
+        List<Object[]> rows = new ArrayList<>();
+        boolean filterByEvent = !isBlank(eventFilter) && !"All Events".equalsIgnoreCase(eventFilter.trim());
+
+        String sql = filterByEvent
+                ? "SELECT attendee_name, event_name, rating, comments, submitted_at FROM feedback WHERE event_name = ? ORDER BY submitted_at DESC"
+                : "SELECT attendee_name, event_name, rating, comments, submitted_at FROM feedback ORDER BY submitted_at DESC";
+
+        try (Connection conn = getConnection();
+             PreparedStatement stmt = conn.prepareStatement(sql)) {
+
+            if (filterByEvent) {
+                stmt.setString(1, eventFilter.trim());
+            }
+
+            try (ResultSet rs = stmt.executeQuery()) {
+                while (rs.next()) {
+                    Timestamp ts = rs.getTimestamp("submitted_at");
+                    rows.add(new Object[]{
+                        rs.getString("attendee_name"),
+                        rs.getString("event_name"),
+                        rs.getInt("rating") + " / 5",
+                        rs.getString("comments"),
+                        ts != null ? ts.toString() : ""
+                    });
+                }
+            }
+
+        } catch (SQLException e) {
+            e.printStackTrace();
+        }
+        return rows;
+    }
+
+    // --- Waiting List Methods ---
+
+    public static class WaitingListEntry {
         private final int priority;
         private final String attendeeId;
         private final String name;
@@ -481,7 +745,7 @@ public static class WaitingListEntry {
         }
         return 0;
     }
-    
+
     private int findIndexById(String id) {
         for (int i = 0; i < registrations.size(); i++) {
             if (registrations.get(i).getRegistrationId().equalsIgnoreCase(id)) {

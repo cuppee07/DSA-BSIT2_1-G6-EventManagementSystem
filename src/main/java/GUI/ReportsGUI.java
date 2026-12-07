@@ -1,9 +1,8 @@
 package GUI;
 
-//ali
-
 import service.AttendeeManager;
 import service.EventManager;
+import service.RegistrationService;
 
 import javax.swing.*;
 import javax.swing.border.*;
@@ -14,9 +13,11 @@ import java.awt.event.WindowEvent;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ExecutionException;
 import java.util.function.Consumer;
 
@@ -43,6 +44,7 @@ public class ReportsGUI extends JFrame {
 
     private JRadioButton attendanceRadio = createRadio("Attendance Report", true);
     private JRadioButton summaryRadio = createRadio("Event Summary", false);
+    private JRadioButton feedbackRadio = createRadio("Feedback Report", false);
     private RoundedButton generateBtn = new RoundedButton("Generate");
     private RoundedButton backBtn = new RoundedButton("Back", false);
 
@@ -54,6 +56,7 @@ public class ReportsGUI extends JFrame {
 
     private static final String ATTENDANCE_VIEW = "Attendance Report";
     private static final String SUMMARY_VIEW = "Event Summary";
+    private static final String FEEDBACK_VIEW = "Feedback Report";
     private static final String STATUS_UNAVAILABLE = "Unavailable";
     private static final String CHECKED_IN = "Checked-in";
     private static final String CHECKED_OUT = "Checked Out";
@@ -63,10 +66,14 @@ public class ReportsGUI extends JFrame {
     private DefaultTableModel tableModel;      // attendee list
     private JTable table;
 
+    private JComboBox<String> feedbackEventCombo = new JComboBox<>();
+    private DefaultTableModel feedbackTableModel;
+    private JTable feedbackTable;
+
     // event dropdown of the Attendance Report (Event Summary has its own: eventCombo)
     private JComboBox<String> attendanceEventCombo = new JComboBox<>();
-    
-    private final dsa.WaitingList waitingList = dsa.WaitingList.getInstance();
+
+    private final RegistrationService registrationService = new RegistrationService();
     private final List<EventInfo> events = new ArrayList<>();
     private final Map<String, EventInfo> manuallyAddedEvents = new LinkedHashMap<>();
     private SwingWorker<List<String[]>, Void> eventLoad;
@@ -80,6 +87,7 @@ public class ReportsGUI extends JFrame {
             SwingUtilities.invokeLater(() -> {
                 if (isDisplayable()) {
                     refreshSelectedEvent();
+                    refreshFeedbackReport();
                 }
             });
     private List<String[]> managedAttendees = Collections.emptyList();
@@ -89,7 +97,7 @@ public class ReportsGUI extends JFrame {
     private final JLabel eventLoadStatus = new JLabel();
     private final JLabel loadStatus = new JLabel();
 
-    private JPanel reportCards;  // switches between the two report views
+    private JPanel reportCards;  // switches between the report views
     private JLabel rightHeader;  // title of the right-side card
 
     public ReportsGUI() {
@@ -100,27 +108,16 @@ public class ReportsGUI extends JFrame {
         setLocationRelativeTo(null);
         setResizable(false);
 
-        JPanel leftSide = createLeftSide();
-        JPanel rightSide = createRightSide();
-        int leftWidth = leftSide.getPreferredSize().width;
-        int columnGap = 16;
-
-        JPanel mainPanel = new JPanel() {
-            @Override
-            public void doLayout() {
-                Insets padding = getInsets();
-                int availableWidth = getWidth() - padding.left - padding.right;
-                int panelHeight = Math.max(0, getHeight() - padding.top - padding.bottom);
-                int rightWidth = Math.max(0, availableWidth - leftWidth - columnGap);
-
-                leftSide.setBounds(padding.left, padding.top, leftWidth, panelHeight);
-                rightSide.setBounds(padding.left + leftWidth + columnGap, padding.top,
-                        rightWidth, panelHeight);
-            }
-        };
+        JPanel mainPanel = new JPanel();
         mainPanel.setLayout(null);
         mainPanel.setBackground(WINDOW_BG);
-        mainPanel.setBorder(new EmptyBorder(14, 14, 14, 14));
+
+        JPanel leftSide = createLeftSide();
+        leftSide.setBounds(14, 14, 290, 582);
+
+        JPanel rightSide = createRightSide();
+        rightSide.setBounds(320, 14, 652, 582);
+
         mainPanel.add(leftSide);
         mainPanel.add(rightSide);
         setContentPane(mainPanel);
@@ -131,12 +128,13 @@ public class ReportsGUI extends JFrame {
             @Override
             public void windowOpened(WindowEvent e) {
                 attendeeStore.addRegistrationListener(onRegistered);
+                reloadReports();
             }
 
             @Override
             public void windowActivated(WindowEvent e) {
                 refreshSelectedEvent();
-                reloadReports();
+                refreshFeedbackReport();
             }
 
             @Override
@@ -148,13 +146,18 @@ public class ReportsGUI extends JFrame {
         // switch the right side when a report is selected
         attendanceRadio.addActionListener(e -> showReport(ATTENDANCE_VIEW));
         summaryRadio.addActionListener(e -> showReport(SUMMARY_VIEW));
+        feedbackRadio.addActionListener(e -> showReport(FEEDBACK_VIEW));
     }
 
     /** Shows the chosen report on the right side and updates its title. */
     private void showReport(String view) {
         ((CardLayout) reportCards.getLayout()).show(reportCards, view);
         rightHeader.setText(view);
-        refreshSelectedEvent();
+        if (FEEDBACK_VIEW.equals(view)) {
+            refreshFeedbackReport();
+        } else {
+            refreshSelectedEvent();
+        }
     }
 
     /** Closes this screen and goes back to the Dashboard. */
@@ -167,44 +170,36 @@ public class ReportsGUI extends JFrame {
         ButtonGroup group = new ButtonGroup();
         group.add(attendanceRadio);
         group.add(summaryRadio);
+        group.add(feedbackRadio);
 
-        generateBtn.setAlignmentX(Component.LEFT_ALIGNMENT);
-        generateBtn.setPreferredSize(new Dimension(0, 44));
-        generateBtn.setMaximumSize(new Dimension(Integer.MAX_VALUE, 44));
+        JPanel body = new JPanel();
+        body.setLayout(null);
+        body.setBackground(Color.WHITE);
 
-        JPanel content = new JPanel();
-        content.setLayout(new BoxLayout(content, BoxLayout.Y_AXIS));
-        content.setBackground(Color.WHITE);
-        content.setBorder(new EmptyBorder(20, 20, 20, 20));
-        content.add(attendanceRadio);
-        content.add(Box.createVerticalStrut(14));
-        content.add(summaryRadio);
-        content.add(Box.createVerticalStrut(30));
-        content.add(generateBtn);
-        content.add(Box.createVerticalStrut(10));
+        attendanceRadio.setBounds(20, 20, 240, 28);
+        summaryRadio.setBounds(20, 60, 240, 28);
+        feedbackRadio.setBounds(20, 100, 240, 28);
+        generateBtn.setBounds(20, 150, 248, 44);
+
         eventLoadStatus.setFont(NORMAL);
         eventLoadStatus.setForeground(TEXT);
-        eventLoadStatus.setAlignmentX(Component.LEFT_ALIGNMENT);
-        content.add(eventLoadStatus);
+        eventLoadStatus.setBounds(20, 204, 248, 22);
+
         loadStatus.setFont(NORMAL);
         loadStatus.setForeground(TEXT);
-        loadStatus.setAlignmentX(Component.LEFT_ALIGNMENT);
-        content.add(loadStatus);
+        loadStatus.setBounds(20, 228, 248, 22);
 
-        JPanel wrapper = new JPanel(new BorderLayout());
-        wrapper.setBackground(Color.WHITE);
-        wrapper.add(content, BorderLayout.NORTH);
+        backBtn.setBounds(20, 476, 110, 38);
 
-        backBtn.setPreferredSize(new Dimension(110, 38));
-        JPanel bottomRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
-        bottomRow.setBackground(Color.WHITE);
-        bottomRow.setBorder(new EmptyBorder(0, 20, 20, 20));
-        bottomRow.add(backBtn);
-        wrapper.add(bottomRow, BorderLayout.SOUTH);
+        body.add(attendanceRadio);
+        body.add(summaryRadio);
+        body.add(feedbackRadio);
+        body.add(generateBtn);
+        body.add(eventLoadStatus);
+        body.add(loadStatus);
+        body.add(backBtn);
 
-        JPanel card = createCard("Select Report", wrapper, BOLD, 10);
-        card.setPreferredSize(new Dimension(300, 0));
-        return card;
+        return createCard("Select Report", body, BOLD, 38);
     }
 
     private JRadioButton createRadio(String text, boolean selected) {
@@ -215,7 +210,6 @@ public class ReportsGUI extends JFrame {
         radio.setIconTextGap(12);
         radio.setOpaque(false);
         radio.setFocusPainted(false);
-        radio.setAlignmentX(Component.LEFT_ALIGNMENT);
         radio.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
         radio.addChangeListener(e -> radio.setFont(radio.isSelected() ? BOLD : NORMAL));
         return radio;
@@ -226,16 +220,19 @@ public class ReportsGUI extends JFrame {
         reportCards.setBackground(Color.WHITE);
         reportCards.add(createAttendanceView(), ATTENDANCE_VIEW);
         reportCards.add(createSummaryView(), SUMMARY_VIEW);
+        reportCards.add(createFeedbackView(), FEEDBACK_VIEW);
 
-        JPanel body = new JPanel(new BorderLayout());
+        reportCards.setBounds(14, 14, 622, 496);
+
+        JPanel body = new JPanel();
+        body.setLayout(null);
         body.setBackground(Color.WHITE);
-        body.setBorder(new EmptyBorder(14, 14, 14, 14));
-        body.add(reportCards, BorderLayout.CENTER);
+        body.add(reportCards);
 
-        JPanel card = createCard(ATTENDANCE_VIEW, body, BIG, 16);
-        rightHeader = (JLabel) ((BorderLayout) card.getLayout()).getLayoutComponent(BorderLayout.NORTH);
+        JPanel card = createCard(ATTENDANCE_VIEW, body, BIG, 44);
+        rightHeader = (JLabel) card.getComponent(0);
 
-        // choosing an event in either dropdown updates both reports
+        // choosing an event in either attendance/summary dropdown updates both reports
         java.awt.event.ActionListener onPick = e -> {
             if (!selectingEvent) {
                 selectEvent(((JComboBox<?>) e.getSource()).getSelectedIndex());
@@ -243,56 +240,98 @@ public class ReportsGUI extends JFrame {
         };
         attendanceEventCombo.addActionListener(onPick);
         eventCombo.addActionListener(onPick);
+        feedbackEventCombo.addActionListener(e -> refreshFeedbackReport());
         selectEvent(-1);
+        refreshFeedbackReport();
 
         return card;
     }
 
     /** Attendance Report: event dropdown on top (like Event Summary), attendee list below. */
     private JPanel createAttendanceView() {
-        JPanel view = new JPanel(new BorderLayout(0, 12));
+        JPanel view = new JPanel();
+        view.setLayout(null);
         view.setBackground(Color.WHITE);
-        view.add(createEventRow(attendanceEventCombo), BorderLayout.NORTH);
-        view.add(createAttendeeList(), BorderLayout.CENTER);
+
+        JPanel eventRow = createEventRow(attendanceEventCombo);
+        eventRow.setBounds(0, 0, 622, 36);
+
+        JPanel listCard = createAttendeeList();
+        listCard.setBounds(0, 48, 622, 448);
+
+        view.add(eventRow);
+        view.add(listCard);
         return view;
     }
 
     /** Event Summary: event picker and the totals. */
     private JPanel createSummaryView() {
-        JPanel top = new JPanel(new BorderLayout(0, 10));
-        top.setBackground(Color.WHITE);
-        top.add(createEventRow(eventCombo), BorderLayout.NORTH);
-        top.add(createStatsBox(), BorderLayout.CENTER);
-
-        JPanel view = new JPanel(new BorderLayout());
+        JPanel view = new JPanel();
+        view.setLayout(null);
         view.setBackground(Color.WHITE);
-        view.add(top, BorderLayout.NORTH);
+
+        JPanel eventRow = createEventRow(eventCombo);
+        eventRow.setBounds(0, 0, 622, 36);
+
+        JPanel statsBox = createStatsBox();
+        statsBox.setBounds(0, 48, 622, 185);
+
+        view.add(eventRow);
+        view.add(statsBox);
         return view;
     }
 
-    private JPanel createEventRow(JComboBox<String> eventCombo) {
+    /** Feedback Report: event filter dropdown and feedback table. */
+    private JPanel createFeedbackView() {
+        JPanel view = new JPanel();
+        view.setLayout(null);
+        view.setBackground(Color.WHITE);
+
+        JPanel eventRow = createEventRow(feedbackEventCombo);
+        eventRow.setBounds(0, 0, 622, 36);
+
+        feedbackTableModel = new DefaultTableModel(
+                new String[]{"Attendee", "Event", "Rating", "Comments", "Submitted"}, 0) {
+            @Override
+            public boolean isCellEditable(int row, int column) {
+                return false;
+            }
+        };
+
+        feedbackTable = new JTable(feedbackTableModel);
+        styleTable(feedbackTable, 110, 145, 75, 165, 125);
+
+        JPanel tableCard = createTableCard("Attendee Feedback", feedbackTable);
+        tableCard.setBounds(0, 48, 622, 448);
+
+        view.add(eventRow);
+        view.add(tableCard);
+        return view;
+    }
+
+    private JPanel createEventRow(JComboBox<String> combo) {
         JLabel eventLabel = new JLabel("Event:");
         eventLabel.setFont(NORMAL);
         eventLabel.setForeground(TEXT);
-        eventLabel.setPreferredSize(new Dimension(80, 30));
+        eventLabel.setBounds(0, 3, 80, 30);
 
-        eventCombo.setFont(NORMAL);
-        eventCombo.setBackground(Color.WHITE);
-        eventCombo.setPreferredSize(new Dimension(0, 36));
+        combo.setFont(NORMAL);
+        combo.setBackground(Color.WHITE);
+        combo.setBounds(86, 0, 536, 36);
 
-        JPanel row = new JPanel(new BorderLayout(14, 0));
+        JPanel row = new JPanel();
+        row.setLayout(null);
         row.setBackground(Color.WHITE);
-        row.add(eventLabel, BorderLayout.WEST);
-        row.add(eventCombo, BorderLayout.CENTER);
+        row.add(eventLabel);
+        row.add(combo);
         return row;
     }
 
     private JPanel createStatsBox() {
-        JPanel box = new JPanel(new GridBagLayout());
+        JPanel box = new JPanel();
+        box.setLayout(null);
         box.setBackground(Color.WHITE);
-        box.setBorder(new CompoundBorder(
-                new LineBorder(BORDER, 1, true),
-                new EmptyBorder(10, 16, 10, 16)));
+        box.setBorder(new LineBorder(BORDER, 1, true));
 
         addStatRow(box, 0, "Total Registered:", totalRegisteredValue);
         addStatRow(box, 1, "Total Checked-in:", totalCheckedInValue);
@@ -302,33 +341,24 @@ public class ReportsGUI extends JFrame {
     }
 
     private void addStatRow(JPanel panel, int row, String labelText, JLabel valueLabel) {
-        addStatRow(panel, row, labelText, valueLabel, 190);
-    }
-
-    private void addStatRow(JPanel panel, int row, String labelText, JLabel valueLabel, int labelWidth) {
-        GridBagConstraints gbc = new GridBagConstraints();
-        gbc.insets = new Insets(6, 4, 6, 4);
-        gbc.anchor = GridBagConstraints.WEST;
+        int y = 16 + (row * 38);
 
         JLabel label = new JLabel(labelText);
         label.setFont(NORMAL);
         label.setForeground(TEXT);
-        label.setPreferredSize(new Dimension(labelWidth, 20));
-        gbc.gridx = 0;
-        gbc.gridy = row;
-        panel.add(label, gbc);
+        label.setBounds(18, y, 190, 24);
+        panel.add(label);
 
         valueLabel.setFont(NORMAL);
         valueLabel.setForeground(TEXT);
-        gbc.gridx = 1;
-        gbc.weightx = 1;
-        gbc.fill = GridBagConstraints.HORIZONTAL;
-        panel.add(valueLabel, gbc);
+        valueLabel.setBounds(216, y, 380, 24);
+        panel.add(valueLabel);
     }
 
     private void reloadReports() {
         reloadEvents();
         reloadAttendees();
+        refreshFeedbackReport();
     }
 
     private void reloadEvents() {
@@ -371,7 +401,10 @@ public class ReportsGUI extends JFrame {
 
     private void updateEventChoices(Map<String, EventInfo> eventsById) {
         int selectedIndex = attendanceEventCombo.getSelectedIndex();
-        String selectedId = selectedIndex >= 0 ? events.get(selectedIndex).id : null;
+        String selectedId = selectedIndex >= 0 && selectedIndex < events.size()
+                ? events.get(selectedIndex).id : null;
+        String previousFeedbackFilter = (String) feedbackEventCombo.getSelectedItem();
+
         Map<String, EventInfo> previousEvents = new LinkedHashMap<>();
         for (EventInfo event : events) {
             previousEvents.put(event.id, event);
@@ -381,6 +414,12 @@ public class ReportsGUI extends JFrame {
         attendeesByEvent.keySet().retainAll(eventsById.keySet());
         DefaultComboBoxModel<String> summaryModel = new DefaultComboBoxModel<>();
         DefaultComboBoxModel<String> attendanceModel = new DefaultComboBoxModel<>();
+        DefaultComboBoxModel<String> feedbackModel = new DefaultComboBoxModel<>();
+        feedbackModel.addElement("All Events");
+
+        Set<String> seenLabels = new LinkedHashSet<>();
+        seenLabels.add("All Events");
+
         int nextIndex = 0;
         for (EventInfo event : eventsById.values()) {
             String id = event.id;
@@ -396,13 +435,29 @@ public class ReportsGUI extends JFrame {
             String label = event.name + " (" + id + ")";
             summaryModel.addElement(label);
             attendanceModel.addElement(label);
+            if (seenLabels.add(label)) {
+                feedbackModel.addElement(label);
+            }
+        }
+
+        for (Object[] fbRow : registrationService.getFeedbackRows("All Events")) {
+            String fbEvent = fbRow[1] != null ? fbRow[1].toString().trim() : "";
+            if (!fbEvent.isEmpty() && seenLabels.add(fbEvent)) {
+                feedbackModel.addElement(fbEvent);
+            }
         }
 
         selectingEvent = true;
         eventCombo.setModel(summaryModel);
         attendanceEventCombo.setModel(attendanceModel);
+        feedbackEventCombo.setModel(feedbackModel);
+        if (previousFeedbackFilter != null && seenLabels.contains(previousFeedbackFilter)) {
+            feedbackEventCombo.setSelectedItem(previousFeedbackFilter);
+        }
         selectingEvent = false;
+
         selectEvent(events.isEmpty() ? -1 : nextIndex);
+        refreshFeedbackReport();
     }
 
     private void reloadAttendees() {
@@ -523,6 +578,18 @@ public class ReportsGUI extends JFrame {
         selectEvent(attendanceEventCombo.getSelectedIndex());
     }
 
+    private void refreshFeedbackReport() {
+        if (feedbackTableModel == null) {
+            return;
+        }
+        feedbackTableModel.setRowCount(0);
+        Object selected = feedbackEventCombo.getSelectedItem();
+        String filter = selected != null ? selected.toString() : "All Events";
+        for (Object[] row : registrationService.getFeedbackRows(filter)) {
+            feedbackTableModel.addRow(row);
+        }
+    }
+
     /** Shows the chosen event everywhere: attendee list, event details and summary totals. */
     private void selectEvent(int index) {
         if (index < 0 || index >= events.size()) {
@@ -573,10 +640,17 @@ public class ReportsGUI extends JFrame {
         totalRegisteredValue.setText(String.valueOf(registered));
         totalCheckedInValue.setText(checkInsLoaded ? String.valueOf(checkedIn) : STATUS_UNAVAILABLE);
         attendanceRateValue.setText(checkInsLoaded ? rate : STATUS_UNAVAILABLE);
-        int waitingCount = Registration.getWaitingListCountForEvent(ev.id);
-        if (waitingCount == 0 && ev.waiting > 0) {
-            waitingCount = ev.waiting;
+
+        String eventLabel = ev.name + " (" + ev.id + ")";
+        int dbWaiting = registrationService.getWaitingListCountForEvent(eventLabel);
+        if (dbWaiting == 0) {
+            dbWaiting = registrationService.getWaitingListCountForEvent(ev.id);
         }
+        int memWaiting = Registration.getWaitingListCountForEvent(eventLabel);
+        if (memWaiting == 0) {
+            memWaiting = Registration.getWaitingListCountForEvent(ev.id);
+        }
+        int waitingCount = Math.max(ev.waiting, Math.max(dbWaiting, memWaiting));
         waitingListValue.setText(String.valueOf(waitingCount));
     }
 
@@ -612,11 +686,11 @@ public class ReportsGUI extends JFrame {
         table.getColumnModel().getColumn(3).setCellRenderer(new StatusRenderer());
 
         JPanel card = createTableCard("Attendee List", table);
-        attendeeHeader = (JLabel) ((BorderLayout) card.getLayout()).getLayoutComponent(BorderLayout.NORTH);
+        attendeeHeader = (JLabel) card.getComponent(0);
         return card;
     }
 
-    /** Shared look for both tables. */
+    /** Shared look for tables. */
     private void styleTable(JTable t, int... columnWidths) {
         t.setFont(NORMAL);
         t.setForeground(TEXT);
@@ -644,27 +718,44 @@ public class ReportsGUI extends JFrame {
         JScrollPane scrollPane = new JScrollPane(t);
         scrollPane.setBorder(new LineBorder(BORDER, 1, true));
         scrollPane.getViewport().setBackground(Color.WHITE);
+        scrollPane.setBounds(8, 8, 604, 392);
 
-        JPanel body = new JPanel(new BorderLayout());
+        JPanel body = new JPanel();
+        body.setLayout(null);
         body.setBackground(Color.WHITE);
-        body.setBorder(new EmptyBorder(8, 8, 8, 8));
-        body.add(scrollPane, BorderLayout.CENTER);
+        body.add(scrollPane);
 
-        return createCard(title, body, BOLD, 10);
+        return createCard(title, body, BOLD, 36);
     }
 
-    private JPanel createCard(String title, JComponent body, Font titleFont, int headerPadding) {
+    private JPanel createCard(String title, JPanel body, Font titleFont, int headerHeight) {
+        JPanel card = new JPanel();
+        card.setLayout(null);
+        card.setBorder(new LineBorder(BORDER, 1));
+        card.setBackground(Color.WHITE);
+
         JLabel header = new JLabel(title);
         header.setFont(titleFont);
         header.setForeground(TITLE);
         header.setOpaque(true);
         header.setBackground(CARD_HEADER);
-        header.setBorder(new EmptyBorder(headerPadding, 12, headerPadding, 12));
+        header.setBorder(new EmptyBorder(0, 12, 0, 12));
+        header.setBounds(1, 1, 620, headerHeight);
 
-        JPanel card = new JPanel(new BorderLayout());
-        card.setBorder(new LineBorder(BORDER, 1));
-        card.add(header, BorderLayout.NORTH);
-        card.add(body, BorderLayout.CENTER);
+        body.setBounds(1, headerHeight + 1, 620, 460);
+
+        card.addComponentListener(new java.awt.event.ComponentAdapter() {
+            @Override
+            public void componentResized(java.awt.event.ComponentEvent e) {
+                int w = Math.max(0, card.getWidth() - 2);
+                int h = Math.max(0, card.getHeight() - headerHeight - 2);
+                header.setBounds(1, 1, w, headerHeight);
+                body.setBounds(1, headerHeight + 1, w, h);
+            }
+        });
+
+        card.add(header);
+        card.add(body);
         return card;
     }
 
@@ -674,6 +765,10 @@ public class ReportsGUI extends JFrame {
 
     public JRadioButton getSummaryRadio() {
         return summaryRadio;
+    }
+
+    public JRadioButton getFeedbackRadio() {
+        return feedbackRadio;
     }
 
     public JButton getGenerateBtn() {
@@ -686,6 +781,10 @@ public class ReportsGUI extends JFrame {
 
     public JComboBox<String> getEventCombo() {
         return eventCombo;
+    }
+
+    public JComboBox<String> getFeedbackEventCombo() {
+        return feedbackEventCombo;
     }
 
     public JLabel getTotalRegisteredValue() {
@@ -710,6 +809,14 @@ public class ReportsGUI extends JFrame {
 
     public DefaultTableModel getTableModel() {
         return tableModel;
+    }
+
+    public JTable getFeedbackTable() {
+        return feedbackTable;
+    }
+
+    public DefaultTableModel getFeedbackTableModel() {
+        return feedbackTableModel;
     }
 
     public JComboBox<String> getAttendanceEventCombo() {
@@ -833,23 +940,18 @@ public class ReportsGUI extends JFrame {
             g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
 
             Color color;
-            if (primary) {
-                color = getModel().isRollover() ? PRIMARY_HOVER : PRIMARY;
+            if (!isEnabled()) {
+                color = (primary ? PRIMARY : SECONDARY).darker();
+            } else if (getModel().isRollover()) {
+                color = primary ? PRIMARY_HOVER : SECONDARY_HOVER;
             } else {
-                color = getModel().isRollover() ? SECONDARY_HOVER : SECONDARY;
-            }
-            if (getModel().isPressed()) {
-                color = color.darker();
+                color = primary ? PRIMARY : SECONDARY;
             }
 
             g2.setColor(color);
             g2.fillRoundRect(0, 0, getWidth(), getHeight(), 10, 10);
-
-            if (!primary) {
-                g2.setColor(BORDER);
-                g2.drawRoundRect(0, 0, getWidth() - 1, getHeight() - 1, 10, 10);
-            }
             g2.dispose();
+
             super.paintComponent(g);
         }
     }

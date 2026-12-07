@@ -17,7 +17,7 @@ public class Main {
      */
     public static void main(String[] args) {
         // TODO code application logic here
-        Signup panel = new Signup();
+        Login panel = new Login();
         panel.setVisible(true);
     }
     
