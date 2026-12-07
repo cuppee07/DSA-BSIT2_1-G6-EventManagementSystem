@@ -8,6 +8,10 @@ import javax.swing.*;
 import javax.swing.border.*;
 import javax.swing.table.*;
 import java.awt.*;
+import java.awt.event.ComponentAdapter;
+import java.awt.event.ComponentEvent;
+import java.awt.event.WindowAdapter;
+import java.awt.event.WindowEvent;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
@@ -43,6 +47,7 @@ public class CheckInGUI extends JFrame {
     private HintTextField searchField = new HintTextField("Enter name...");
     private RoundedButton searchBtn = new RoundedButton("Search", true);
     private RoundedButton checkInBtn = new RoundedButton("Check-in", true);
+    private RoundedButton checkOutBtn = new RoundedButton("Check-out", false);
     private RoundedButton cancelBtn = new RoundedButton("Cancel", false);
     private RoundedButton backBtn = new RoundedButton("Back", false);
 
@@ -57,11 +62,12 @@ public class CheckInGUI extends JFrame {
 
     // shared with the Registration screen: everyone registered there shows up here
     private final AttendeeStore store = AttendeeStore.getInstance();
-    // called whenever Registration registers someone: show them here, ready to check in
-    private final Consumer<Attendee> onRegistered
-            = a -> SwingUtilities.invokeLater(() -> showAttendee(a));
+    private int lastHandledRegistrationCount = 0;
     // the attendee currently shown in the "Attendee Information" card
     private Attendee currentAttendee;
+    // called whenever Registration registers someone: show them here, ready to check in
+    private final Consumer<Attendee> onRegistered
+            = a -> SwingUtilities.invokeLater(() -> handleNewRegistration(a));
 
     public CheckInGUI() {
         super("Event Management System");
@@ -71,21 +77,40 @@ public class CheckInGUI extends JFrame {
         setLocationRelativeTo(null);
         setResizable(false);
 
-        JPanel mainPanel = new JPanel(new BorderLayout(16, 0));
+        JPanel leftSide = createLeftSide();
+        JPanel rightSide = createRightSide();
+        int leftWidth = leftSide.getPreferredSize().width;
+        int columnGap = 16;
+
+        JPanel mainPanel = new JPanel() {
+            @Override
+            public void doLayout() {
+                Insets padding = getInsets();
+                int availableWidth = getWidth() - padding.left - padding.right;
+                int panelHeight = Math.max(0, getHeight() - padding.top - padding.bottom);
+                int rightWidth = Math.max(0, availableWidth - leftWidth - columnGap);
+
+                leftSide.setBounds(padding.left, padding.top, leftWidth, panelHeight);
+                rightSide.setBounds(padding.left + leftWidth + columnGap, padding.top,
+                        rightWidth, panelHeight);
+            }
+        };
+        mainPanel.setLayout(null);
         mainPanel.setBackground(WINDOW_BG);
         mainPanel.setBorder(new EmptyBorder(14, 14, 14, 14));
-        mainPanel.add(createLeftSide(), BorderLayout.WEST);
-        mainPanel.add(createRightSide(), BorderLayout.CENTER);
+        mainPanel.add(leftSide);
+        mainPanel.add(rightSide);
         setContentPane(mainPanel);
 
         wireEvents();
         refreshCheckedInTable();
 
-        // opened after registering? show the latest registered attendee, ready to check in
-        Attendee latest = store.getLatestNotCheckedIn();
-        if (latest != null) {
-            showAttendee(latest);
+        // opened after registering? show the first waiting attendee, ready to check in
+        Attendee next = store.getNextNotCheckedIn();
+        if (next != null) {
+            showAttendee(next);
         }
+        lastHandledRegistrationCount = store.getRegistrationCount();
     }
 
     // ================= LOGIC =================
@@ -94,15 +119,55 @@ public class CheckInGUI extends JFrame {
         searchBtn.addActionListener(e -> searchAttendee());
         searchField.addActionListener(e -> searchAttendee()); // Enter key
         checkInBtn.addActionListener(e -> checkInAttendee());
+        checkOutBtn.addActionListener(e -> checkOutAttendee());
         cancelBtn.addActionListener(e -> clearForm());
         backBtn.addActionListener(e -> goBack());
 
+        // clicking a row in the checked-in table loads that attendee for easy check-out
+        table.getSelectionModel().addListSelectionListener(e -> {
+            if (e.getValueIsAdjusting()) {
+                return;
+            }
+            int row = table.getSelectedRow();
+            if (row >= 0) {
+                String id = String.valueOf(tableModel.getValueAt(row, 0));
+                String event = String.valueOf(tableModel.getValueAt(row, 3));
+                for (Attendee a : store.getCheckedIn()) {
+                    if (a.getId().equals(id) && a.getEvent().equals(event)) {
+                        showAttendee(a);
+                        break;
+                    }
+                }
+            }
+        });
+
         // live updates from the Registration screen
         store.addRegistrationListener(onRegistered);
-        addWindowListener(new java.awt.event.WindowAdapter() {
+        addWindowListener(new WindowAdapter() {
             @Override
-            public void windowClosed(java.awt.event.WindowEvent e) {
+            public void windowOpened(WindowEvent e) {
+                store.addRegistrationListener(onRegistered);
+                syncLatestRegistration();
+            }
+
+            @Override
+            public void windowActivated(WindowEvent e) {
+                store.addRegistrationListener(onRegistered);
+                refreshCheckedInTable();
+                syncLatestRegistration();
+            }
+
+            @Override
+            public void windowClosed(WindowEvent e) {
                 store.removeRegistrationListener(onRegistered);
+            }
+        });
+        addComponentListener(new ComponentAdapter() {
+            @Override
+            public void componentShown(ComponentEvent e) {
+                store.addRegistrationListener(onRegistered);
+                refreshCheckedInTable();
+                syncLatestRegistration();
             }
         });
 
@@ -112,6 +177,27 @@ public class CheckInGUI extends JFrame {
             searchField.setHint("Enter " + by.toLowerCase() + "...");
             searchField.repaint();
         });
+    }
+
+    private void handleNewRegistration(Attendee a) {
+        lastHandledRegistrationCount = store.getRegistrationCount();
+        if (currentAttendee == null || currentAttendee.isCheckedIn()) {
+            showAttendee(a);
+        }
+    }
+
+    /** Loads the next waiting attendee if someone registered while this window was hidden or inactive. */
+    private void syncLatestRegistration() {
+        int currentCount = store.getRegistrationCount();
+        if (currentCount > lastHandledRegistrationCount) {
+            lastHandledRegistrationCount = currentCount;
+            if (currentAttendee == null || currentAttendee.isCheckedIn()) {
+                Attendee next = store.getNextNotCheckedIn();
+                if (next != null) {
+                    showAttendee(next);
+                }
+            }
+        }
     }
 
     private void searchAttendee() {
@@ -147,13 +233,18 @@ public class CheckInGUI extends JFrame {
         }
 
         showAttendee(chosen);
+        String statusMsg = "";
+        if (chosen.isCheckedOut()) {
+            statusMsg = "\nAlready checked out at " + chosen.getCheckOutTime() + ".";
+        } else if (chosen.isCheckedIn()) {
+            statusMsg = "\nAlready checked in at " + chosen.getCheckInTime() + ".";
+        }
         JOptionPane.showMessageDialog(this,
-                chosen.getName() + " is on the list."
-                + (chosen.isCheckedIn() ? "\nAlready checked in at " + chosen.getCheckInTime() + "." : ""),
+                chosen.getName() + " is on the list." + statusMsg,
                 "Attendee Found", JOptionPane.INFORMATION_MESSAGE);
 
-        // if already checked in, highlight them in the right-side table
-        if (chosen.isCheckedIn()) {
+        // if currently checked in, highlight them in the right-side table
+        if (chosen.isCheckedIn() && !chosen.isCheckedOut()) {
             for (int row = 0; row < tableModel.getRowCount(); row++) {
                 if (chosen.getId().equals(tableModel.getValueAt(row, 0))
                         && chosen.getEvent().equals(tableModel.getValueAt(row, 3))) {
@@ -169,6 +260,12 @@ public class CheckInGUI extends JFrame {
         if (attendee == null) {
             JOptionPane.showMessageDialog(this,
                     "Search for an attendee first.", "Check-in", JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+        if (attendee.isCheckedOut()) {
+            JOptionPane.showMessageDialog(this,
+                    attendee.getName() + " has already checked out.",
+                    "Check-in", JOptionPane.INFORMATION_MESSAGE);
             return;
         }
         if (attendee.isCheckedIn()) {
@@ -198,6 +295,10 @@ public class CheckInGUI extends JFrame {
                         JOptionPane.showMessageDialog(CheckInGUI.this,
                                 attendee.getName() + " checked in at " + attendee.getCheckInTime() + ".",
                                 "Check-in Successful", JOptionPane.INFORMATION_MESSAGE);
+                        Attendee next = store.getNextNotCheckedIn();
+                        if (next != null) {
+                            showAttendee(next);
+                        }
                     }
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
@@ -210,6 +311,36 @@ public class CheckInGUI extends JFrame {
                 }
             }
         }.execute();
+    }
+
+    private void checkOutAttendee() {
+        Attendee attendee = currentAttendee;
+        if (attendee == null) {
+            JOptionPane.showMessageDialog(this,
+                    "Search for or select a checked-in attendee first.",
+                    "Check-out", JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+        if (!attendee.isCheckedIn()) {
+            JOptionPane.showMessageDialog(this,
+                    attendee.getName() + " is not checked in yet.",
+                    "Check-out", JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+        if (attendee.isCheckedOut()) {
+            JOptionPane.showMessageDialog(this,
+                    attendee.getName() + " has already checked out at " + attendee.getCheckOutTime() + ".",
+                    "Check-out", JOptionPane.INFORMATION_MESSAGE);
+            return;
+        }
+
+        // TODO: Call EventManager here if you add a database check-out method later
+        store.checkOut(attendee);
+        refreshCheckedInTable();
+        showAttendee(attendee);
+        JOptionPane.showMessageDialog(this,
+                attendee.getName() + " checked out at " + attendee.getCheckOutTime() + ".",
+                "Check-out Successful", JOptionPane.INFORMATION_MESSAGE);
     }
 
     private void showCheckInError() {
@@ -227,12 +358,22 @@ public class CheckInGUI extends JFrame {
         nameValue.setText(a.getName());
         emailValue.setText(a.getEmail());
         eventValue.setText(a.getEvent());
-        if (a.isCheckedIn()) {
+        if (a.isCheckedOut()) {
+            statusValue.setText("Checked Out (" + a.getCheckOutTime() + ")");
+            statusValue.setForeground(HINT);
+            table.clearSelection();
+        } else if (a.isCheckedIn()) {
             statusValue.setText("Checked In");
             statusValue.setForeground(GREEN);
         } else {
             statusValue.setText("Not Checked In");
             statusValue.setForeground(RED);
+            table.clearSelection();
+        }
+        Container parent = idValue.getParent();
+        if (parent != null) {
+            parent.revalidate();
+            parent.repaint();
         }
     }
 
@@ -342,11 +483,13 @@ public class CheckInGUI extends JFrame {
         addInfoRow(body, 4, "Status:", statusValue);
 
         checkInBtn.setPreferredSize(new Dimension(0, 42));
+        checkOutBtn.setPreferredSize(new Dimension(0, 42));
         cancelBtn.setPreferredSize(new Dimension(0, 42));
 
-        JPanel buttonRow = new JPanel(new GridLayout(1, 2, 14, 0));
+        JPanel buttonRow = new JPanel(new GridLayout(1, 3, 10, 0));
         buttonRow.setBackground(Color.WHITE);
         buttonRow.add(checkInBtn);
+        buttonRow.add(checkOutBtn);
         buttonRow.add(cancelBtn);
 
         GridBagConstraints gbc = new GridBagConstraints();
@@ -459,6 +602,10 @@ public class CheckInGUI extends JFrame {
         return checkInBtn;
     }
 
+    public JButton getCheckOutBtn() {
+        return checkOutBtn;
+    }
+
     public JButton getCancelBtn() {
         return cancelBtn;
     }
@@ -510,6 +657,7 @@ public class CheckInGUI extends JFrame {
         private final List<Attendee> attendees = new ArrayList<>();
         private final List<Attendee> checkedIn = new ArrayList<>();
         private final List<Consumer<Attendee>> listeners = new ArrayList<>();
+        private int registrationCount = 0;
 
         private AttendeeStore() {
         }
@@ -518,6 +666,7 @@ public class CheckInGUI extends JFrame {
         public Attendee register(String id, String name, String email, String event) {
             Attendee a = new Attendee(id, name, email, event);
             attendees.add(a);
+            registrationCount++;
             // tell any open Check-in screen, so the new attendee shows up right away
             for (Consumer<Attendee> l : new ArrayList<>(listeners)) {
                 l.accept(a);
@@ -525,12 +674,28 @@ public class CheckInGUI extends JFrame {
             return a;
         }
 
+        public int getRegistrationCount() {
+            return registrationCount;
+        }
+
         public void addRegistrationListener(Consumer<Attendee> listener) {
-            listeners.add(listener);
+            if (!listeners.contains(listener)) {
+                listeners.add(listener);
+            }
         }
 
         public void removeRegistrationListener(Consumer<Attendee> listener) {
             listeners.remove(listener);
+        }
+
+        /** The next registered attendee in line who has not been checked in yet (or null). */
+        public Attendee getNextNotCheckedIn() {
+            for (Attendee a : attendees) {
+                if (!a.isCheckedIn()) {
+                    return a;
+                }
+            }
+            return null;
         }
 
         /** The most recently registered attendee who has not been checked in yet (or null). */
@@ -583,6 +748,20 @@ public class CheckInGUI extends JFrame {
             a.setCheckInTime(time);
         }
 
+        /** Marks a checked-in attendee as checked out and removes them from the active list. */
+        public boolean checkOut(Attendee a) {
+            if (!a.isCheckedIn() || a.isCheckedOut()) {
+                return false;
+            }
+            recordCheckOut(a, LocalTime.now().format(CHECK_IN_TIME));
+            return true;
+        }
+
+        private void recordCheckOut(Attendee a, String time) {
+            a.setCheckOutTime(time);
+            checkedIn.remove(a);
+        }
+
         public List<Attendee> getAll() {
             return new ArrayList<>(attendees);
         }
@@ -600,6 +779,7 @@ public class CheckInGUI extends JFrame {
         private final String email;
         private final String event;
         private String checkInTime; // null = not checked in yet
+        private String checkOutTime; // null = not checked out yet
 
         Attendee(String id, String name, String email, String event) {
             this.id = id;
@@ -632,8 +812,20 @@ public class CheckInGUI extends JFrame {
             this.checkInTime = checkInTime;
         }
 
+        public String getCheckOutTime() {
+            return checkOutTime;
+        }
+
+        void setCheckOutTime(String checkOutTime) {
+            this.checkOutTime = checkOutTime;
+        }
+
         public boolean isCheckedIn() {
             return checkInTime != null;
+        }
+
+        public boolean isCheckedOut() {
+            return checkOutTime != null;
         }
 
         @Override
